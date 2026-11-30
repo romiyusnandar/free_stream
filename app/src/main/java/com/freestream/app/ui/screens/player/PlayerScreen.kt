@@ -205,48 +205,15 @@ fun PlayerScreen(
         }
     }
 
-    // WebView Fullscreen
     val resolved = uiState.resolvedPlayback
-    if (webCustomView != null) {
-        Box(
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(if (isNativeFullscreen) Color.Black else MaterialTheme.colorScheme.background)
+                .then(if (isNativeFullscreen) Modifier else Modifier.statusBarsPadding())
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                    }
-                },
-                update = { container ->
-                    container.removeAllViews()
-                    webCustomView?.let { view ->
-                        (view.parent as? ViewGroup)?.removeView(view)
-                        container.addView(
-                            view,
-                            FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        return
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (isNativeFullscreen) Color.Black else MaterialTheme.colorScheme.background)
-            .then(if (isNativeFullscreen) Modifier else Modifier.statusBarsPadding())
-    ) {
         // Minimal Apple-style Top Bar (hidden in native fullscreen)
         if (!isNativeFullscreen) {
             Row(
@@ -613,19 +580,54 @@ fun PlayerScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (isPlaying) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Sedang diputar",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        if (isPlaying) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Sedang diputar",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // WebView Fullscreen overlay kept ABOVE the live WebView so Compose never destroys WebView on fullscreen
+        if (webCustomView != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    update = { container ->
+                        container.removeAllViews()
+                        webCustomView?.let { view ->
+                            (view.parent as? ViewGroup)?.removeView(view)
+                            container.addView(
+                                view,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }

@@ -10,7 +10,8 @@ Aplikasi streaming anime Android yang dirancang dengan tampilan bersih dan moder
 - **Detail Anime Lengkap** — Menampilkan informasi rating, studio, genre, sinopsis, daftar episode (urut terbaru/terlama), anime terkait/season lain, dan rekomendasi serupa.
 - **Video Player Terintegrasi** — Mendukung pemutaran layar penuh (*landscape fullscreen*), pilihan server & kualitas video (`480p` / `720p`), navigasi episode sebelumnya/selanjutnya, pemblokir redirect eksternal, serta fitur laporkan link rusak.
 - **Pustaka Lokal (Favorit & Riwayat)** — Simpan anime favorit dan pantau riwayat tontonan langsung di perangkat tanpa perlu autentikasi.
-- **Tema Adaptif Light & Dark** — Menyesuaikan otomatis dengan tema sistem perangkat dengan tipografi rapi, sudut membulat besar, dan bilah navigasi mengambang.
+- **Pengaturan & Pembaruan Otomatis** — Menampilkan versi aplikasi, tombol cek pembaruan manual, serta toggle pembaruan otomatis langsung dari GitHub Releases.
+- **Tema Adaptif Light & Dark** — Menyesuaikan otomatis dengan tema sistem perangkat dengan tipografi rapi, sudut membulat besar, dan bilah navigasi *liquid glass* dengan animasi transisi halus.
 
 ## Teknologi
 

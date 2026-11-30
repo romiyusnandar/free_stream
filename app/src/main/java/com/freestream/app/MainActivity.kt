@@ -1,46 +1,52 @@
 package com.freestream.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freestream.app.data.repository.AnimeRepository
+import com.freestream.app.ui.components.IosAlertDialog
+import com.freestream.app.ui.components.IosGlassTabBar
+import com.freestream.app.ui.components.IosTabItem
 import com.freestream.app.ui.screens.detail.AnimeDetailScreen
 import com.freestream.app.ui.screens.detail.AnimeDetailViewModel
 import com.freestream.app.ui.screens.explore.ExploreScreen
@@ -51,37 +57,223 @@ import com.freestream.app.ui.screens.library.LibraryScreen
 import com.freestream.app.ui.screens.library.LibraryViewModel
 import com.freestream.app.ui.screens.player.PlayerScreen
 import com.freestream.app.ui.screens.player.PlayerViewModel
+import com.freestream.app.ui.screens.settings.SettingsScreen
 import com.freestream.app.ui.theme.FreeStreamTheme
+import com.freestream.app.updater.UpdateManager
 
 class MainActivity : ComponentActivity() {
+
+    private lateinit var updateManager: UpdateManager
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private var hasCheckedForUpdates = false
+    private var lastAutoUpdateEnabled = false
+    private var isAutoUpdateEnabled by mutableStateOf(false)
+    private var availableUpdate: UpdateManager.UpdateInfo? by mutableStateOf(null)
+    private var pendingUpdateDialog: UpdateManager.UpdateInfo? by mutableStateOf(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updateManager = UpdateManager(applicationContext)
+        isAutoUpdateEnabled = UpdateManager.isAutoUpdateEnabled(this)
+        lastAutoUpdateEnabled = isAutoUpdateEnabled
+        UpdateManager.syncState(this)
+
         enableEdgeToEdge()
         val repository = (application as FreeStreamApp).repository
         setContent {
             FreeStreamTheme {
-                FreeStreamRoot(repository = repository)
+                val updateStatus by UpdateManager.updateStatusState
+                FreeStreamRoot(
+                    repository = repository,
+                    appVersion = currentAppVersion(),
+                    isAutoUpdateEnabled = isAutoUpdateEnabled,
+                    updateStatus = updateStatus,
+                    availableUpdate = availableUpdate,
+                    pendingUpdateDialog = pendingUpdateDialog,
+                    onShowUpdateDialog = { pendingUpdateDialog = availableUpdate },
+                    onDismissUpdateDialog = { pendingUpdateDialog = null },
+                    onConfirmUpdate = {
+                        val updateToInstall = pendingUpdateDialog ?: availableUpdate ?: return@FreeStreamRoot
+                        startUpdateFlow(updateToInstall)
+                    },
+                    onCheckUpdateManual = { checkForUpdatesManual() },
+                    onAutoUpdateToggled = { enabled ->
+                        isAutoUpdateEnabled = enabled
+                        UpdateManager.setAutoUpdateEnabled(this, enabled)
+                        if (enabled) {
+                            val existingUpdate = availableUpdate
+                            if (existingUpdate != null) {
+                                availableUpdate = null
+                                pendingUpdateDialog = existingUpdate
+                            }
+                            hasCheckedForUpdates = false
+                            checkForUpdatesIfNeeded()
+                        } else {
+                            pendingUpdateDialog?.let {
+                                availableUpdate = it
+                                pendingUpdateDialog = null
+                            }
+                        }
+                    }
+                )
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        UpdateManager.syncState(this)
+        checkForUpdatesIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val currentAuto = UpdateManager.isAutoUpdateEnabled(this)
+        isAutoUpdateEnabled = currentAuto
+        if (currentAuto && !lastAutoUpdateEnabled) {
+            hasCheckedForUpdates = false
+        }
+        lastAutoUpdateEnabled = currentAuto
+        resumePendingInstallIfPossible()
+    }
+
+    override fun onStop() {
+        hasCheckedForUpdates = false
+        super.onStop()
+    }
+
+    private fun currentAppVersion(): String {
+        return runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: BuildConfig.VERSION_NAME
+        }.getOrDefault(BuildConfig.VERSION_NAME)
+    }
+
+    private fun checkForUpdatesIfNeeded() {
+        if (hasCheckedForUpdates) return
+        hasCheckedForUpdates = true
+
+        updateManager.checkForUpdates(
+            currentVersion = currentAppVersion(),
+            onUpdateAvailable = { update ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    UpdateManager.setUpdateStatus(this, UpdateManager.STATUS_IDLE)
+                    if (UpdateManager.isAutoUpdateEnabled(this)) {
+                        availableUpdate = null
+                        pendingUpdateDialog = update
+                    } else {
+                        availableUpdate = update
+                    }
+                }
+            },
+            onUpToDate = {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    availableUpdate = null
+                    UpdateManager.setUpdateStatus(this, UpdateManager.STATUS_IDLE)
+                }
+            },
+            onError = { error ->
+                runOnUiThread {
+                    Log.w("Update", error)
+                }
+            }
+        )
+    }
+
+    private fun checkForUpdatesManual() {
+        updateManager.checkForUpdates(
+            currentVersion = currentAppVersion(),
+            onUpdateAvailable = { update ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    UpdateManager.setUpdateStatus(this, UpdateManager.STATUS_IDLE)
+                    availableUpdate = null
+                    pendingUpdateDialog = update
+                }
+            },
+            onUpToDate = {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    availableUpdate = null
+                    UpdateManager.setUpdateStatus(this, UpdateManager.STATUS_IDLE)
+                    Toast.makeText(
+                        this,
+                        "Aplikasi sudah versi terbaru (v${currentAppVersion()})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onError = { error ->
+                runOnUiThread {
+                    Log.w("Update", error)
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    Toast.makeText(
+                        this,
+                        "Gagal memeriksa pembaruan. Coba lagi nanti.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        )
+    }
+
+    private fun startUpdateFlow(updateInfo: UpdateManager.UpdateInfo) {
+        pendingUpdateDialog = null
+        availableUpdate = null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        updateManager.downloadUpdate(updateInfo)
+        Toast.makeText(
+            this,
+            "Mengunduh pembaruan v${updateInfo.newVersion}...",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun resumePendingInstallIfPossible() {
+        val pendingUri = updateManager.consumePendingInstallUri() ?: return
+        if (updateManager.canInstallPackages()) {
+            UpdateManager.setUpdateStatus(this, UpdateManager.STATUS_READY)
+            updateManager.installApk(pendingUri)
+        } else {
+            UpdateManager.setUpdateStatus(this, UpdateManager.STATUS_WAITING_PERMISSION)
+            updateManager.savePendingInstallUri(pendingUri)
         }
     }
 }
 
-private enum class TopLevelTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector
-) {
-    HOME("home", "Beranda", Icons.Rounded.PlayCircle),
-    EXPLORE("explore", "Jelajah", Icons.Rounded.Explore),
-    LIBRARY("library", "Pustaka", Icons.Rounded.Bookmark)
-}
-
 @Composable
-private fun FreeStreamRoot(repository: AnimeRepository) {
+private fun FreeStreamRoot(
+    repository: AnimeRepository,
+    appVersion: String,
+    isAutoUpdateEnabled: Boolean,
+    updateStatus: String,
+    availableUpdate: UpdateManager.UpdateInfo?,
+    pendingUpdateDialog: UpdateManager.UpdateInfo?,
+    onShowUpdateDialog: () -> Unit,
+    onDismissUpdateDialog: () -> Unit,
+    onConfirmUpdate: () -> Unit,
+    onCheckUpdateManual: () -> Unit,
+    onAutoUpdateToggled: (Boolean) -> Unit
+) {
     val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = TopLevelTab.entries.any { it.route == currentRoute }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+    val tabItems = listOf(
+        IosTabItem(label = "Beranda", icon = Icons.Rounded.PlayCircle),
+        IosTabItem(label = "Jelajah", icon = Icons.Rounded.Explore),
+        IosTabItem(label = "Pustaka", icon = Icons.Rounded.Bookmark),
+        IosTabItem(label = "Pengaturan", icon = Icons.Rounded.Settings)
+    )
 
     fun navigateToDetail(slug: String) {
         navController.navigate("detail/${Uri.encode(slug)}")
@@ -91,149 +283,140 @@ private fun FreeStreamRoot(repository: AnimeRepository) {
         navController.navigate("player/${Uri.encode(slug)}/${Uri.encode(episodeId)}")
     }
 
-    fun navigateToTab(route: String) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
+    val routeSlideSpec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
+    val routeFadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
+
+    NavHost(
+        navController = navController,
+        startDestination = "main_tabs",
+        modifier = Modifier.fillMaxSize(),
+        enterTransition = {
+            slideInHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
+                fadeIn(animationSpec = routeFadeSpec)
+        },
+        exitTransition = {
+            slideOutHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
+                fadeOut(animationSpec = routeFadeSpec)
+        },
+        popEnterTransition = {
+            slideInHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
+                fadeIn(animationSpec = routeFadeSpec)
+        },
+        popExitTransition = {
+            slideOutHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
+                fadeOut(animationSpec = routeFadeSpec)
         }
-    }
+    ) {
+        composable("main_tabs") {
+            val homeVm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repository))
+            val exploreVm: ExploreViewModel = viewModel(factory = ExploreViewModel.Factory(repository))
+            val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        NavHost(
-            navController = navController,
-            startDestination = TopLevelTab.HOME.route,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            composable(TopLevelTab.HOME.route) {
-                val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repository))
-                HomeScreen(
-                    viewModel = vm,
-                    onAnimeClick = ::navigateToDetail,
-                    onResumeEpisodeClick = ::navigateToPlayer,
-                    onExploreClick = { navigateToTab(TopLevelTab.EXPLORE.route) }
-                )
-            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                // AdSkip-style directional slide + fade tab transition
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val direction = if (targetState > initialState) 1 else -1
+                        val spec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
+                        val fadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
+                        (slideInHorizontally(animationSpec = spec) { fullWidth ->
+                            (fullWidth * 0.14f * direction).toInt()
+                        } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                            (slideOutHorizontally(animationSpec = spec) { fullWidth ->
+                                (-fullWidth * 0.14f * direction).toInt()
+                            } + fadeOut(animationSpec = fadeSpec))
+                    },
+                    label = "mainTabSlideFade"
+                ) { currentTab ->
+                    when (currentTab) {
+                        0 -> HomeScreen(
+                            viewModel = homeVm,
+                            onAnimeClick = ::navigateToDetail,
+                            onResumeEpisodeClick = ::navigateToPlayer,
+                            onExploreClick = { selectedTab = 1 }
+                        )
 
-            composable(TopLevelTab.EXPLORE.route) {
-                val vm: ExploreViewModel = viewModel(factory = ExploreViewModel.Factory(repository))
-                ExploreScreen(
-                    viewModel = vm,
-                    onAnimeClick = ::navigateToDetail
-                )
-            }
+                        1 -> ExploreScreen(
+                            viewModel = exploreVm,
+                            onAnimeClick = ::navigateToDetail
+                        )
 
-            composable(TopLevelTab.LIBRARY.route) {
-                val vm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
-                LibraryScreen(
-                    viewModel = vm,
-                    onAnimeClick = ::navigateToDetail,
-                    onResumeEpisodeClick = ::navigateToPlayer
-                )
-            }
+                        2 -> LibraryScreen(
+                            viewModel = libraryVm,
+                            onAnimeClick = ::navigateToDetail,
+                            onResumeEpisodeClick = ::navigateToPlayer
+                        )
 
-            composable(
-                route = "detail/{slug}",
-                arguments = listOf(navArgument("slug") { type = NavType.StringType })
-            ) { entry ->
-                val slug = entry.arguments?.getString("slug").orEmpty()
-                val vm: AnimeDetailViewModel = viewModel(
-                    key = "detail_$slug",
-                    factory = AnimeDetailViewModel.Factory(slug, repository)
-                )
-                AnimeDetailScreen(
-                    viewModel = vm,
-                    onBackClick = { navController.popBackStack() },
-                    onAnimeClick = ::navigateToDetail,
-                    onEpisodeClick = ::navigateToPlayer
-                )
-            }
+                        else -> SettingsScreen(
+                            appVersion = appVersion,
+                            isAutoUpdateEnabled = isAutoUpdateEnabled,
+                            updateStatus = updateStatus,
+                            availableUpdate = availableUpdate,
+                            onAutoUpdateToggled = onAutoUpdateToggled,
+                            onCheckUpdateManual = onCheckUpdateManual,
+                            onShowUpdateDialog = onShowUpdateDialog
+                        )
+                    }
+                }
 
-            composable(
-                route = "player/{slug}/{episodeId}",
-                arguments = listOf(
-                    navArgument("slug") { type = NavType.StringType },
-                    navArgument("episodeId") { type = NavType.StringType }
-                )
-            ) { entry ->
-                val slug = entry.arguments?.getString("slug").orEmpty()
-                val episodeId = entry.arguments?.getString("episodeId").orEmpty()
-                val vm: PlayerViewModel = viewModel(
-                    key = "player_${slug}_$episodeId",
-                    factory = PlayerViewModel.Factory(slug, episodeId, repository)
-                )
-                PlayerScreen(
-                    viewModel = vm,
-                    onBackClick = { navController.popBackStack() }
+                // AdSkip-style Liquid Glass floating pill tab bar with sliding indicator
+                IosGlassTabBar(
+                    items = tabItems,
+                    selectedIndex = selectedTab,
+                    onItemClick = { selectedTab = it },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
                 )
             }
         }
 
-        // Apple-style floating translucent pill tab bar
-        if (showBottomBar) {
-            AppleFloatingTabBar(
-                currentRoute = currentRoute,
-                onTabSelected = { tab -> navigateToTab(tab.route) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
+        composable(
+            route = "detail/{slug}",
+            arguments = listOf(navArgument("slug") { type = NavType.StringType })
+        ) { entry ->
+            val slug = entry.arguments?.getString("slug").orEmpty()
+            val vm: AnimeDetailViewModel = viewModel(
+                key = "detail_$slug",
+                factory = AnimeDetailViewModel.Factory(slug, repository)
+            )
+            AnimeDetailScreen(
+                viewModel = vm,
+                onBackClick = { navController.popBackStack() },
+                onAnimeClick = ::navigateToDetail,
+                onEpisodeClick = ::navigateToPlayer
+            )
+        }
+
+        composable(
+            route = "player/{slug}/{episodeId}",
+            arguments = listOf(
+                navArgument("slug") { type = NavType.StringType },
+                navArgument("episodeId") { type = NavType.StringType }
+            )
+        ) { entry ->
+            val slug = entry.arguments?.getString("slug").orEmpty()
+            val episodeId = entry.arguments?.getString("episodeId").orEmpty()
+            val vm: PlayerViewModel = viewModel(
+                key = "player_${slug}_$episodeId",
+                factory = PlayerViewModel.Factory(slug, episodeId, repository)
+            )
+            PlayerScreen(
+                viewModel = vm,
+                onBackClick = { navController.popBackStack() }
             )
         }
     }
-}
 
-@Composable
-private fun AppleFloatingTabBar(
-    currentRoute: String?,
-    onTabSelected: (TopLevelTab) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(100),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 10.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TopLevelTab.entries.forEach { tab ->
-                val selected = currentRoute == tab.route
-                val tint = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(100))
-                        .clickable { onTabSelected(tab) }
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(23.dp)
-                    )
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint
-                    )
-                }
-            }
-        }
+    if (pendingUpdateDialog != null) {
+        IosAlertDialog(
+            title = "Pembaruan Tersedia",
+            message = "Versi baru FreeStream v${pendingUpdateDialog.newVersion} sudah tersedia. Unduh dan pasang sekarang?",
+            confirmText = "Perbarui",
+            dismissText = "Nanti",
+            onConfirm = onConfirmUpdate,
+            onDismiss = onDismissUpdateDialog
+        )
     }
 }
