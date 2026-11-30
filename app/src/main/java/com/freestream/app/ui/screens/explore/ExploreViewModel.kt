@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 data class ExploreUiState(
     val query: String = "",
     val selectedDay: String? = null,
+    val selectedGenre: String? = null,
     val items: List<AnimeListItem> = emptyList(),
     val currentPage: Int = 1,
     val totalPages: Int = 1,
@@ -49,8 +50,14 @@ class ExploreViewModel(private val repository: AnimeRepository) : ViewModel() {
     }
 
     fun onDaySelected(day: String?) {
-        if (_uiState.value.selectedDay == day && _uiState.value.query.isBlank()) return
-        _uiState.update { it.copy(selectedDay = day, query = "") }
+        if (_uiState.value.selectedDay == day && _uiState.value.selectedGenre == null && _uiState.value.query.isBlank()) return
+        _uiState.update { it.copy(selectedDay = day, selectedGenre = null, query = "") }
+        loadCatalog(reset = true)
+    }
+
+    fun onGenreSelected(genre: String?) {
+        if (_uiState.value.selectedGenre == genre && _uiState.value.selectedDay == null && _uiState.value.query.isBlank()) return
+        _uiState.update { it.copy(selectedGenre = genre, selectedDay = null, query = "") }
         loadCatalog(reset = true)
     }
 
@@ -98,11 +105,13 @@ class ExploreViewModel(private val repository: AnimeRepository) : ViewModel() {
             }
             try {
                 val day = _uiState.value.selectedDay
+                val genre = _uiState.value.selectedGenre
                 val response = repository.getAnimeList(
                     page = nextPage,
                     limit = 24,
                     status = if (day != null) "Ongoing" else null,
-                    day = day
+                    day = day,
+                    genre = genre
                 )
                 _uiState.update { state ->
                     val merged = if (reset) response.data else (state.items + response.data).distinctBy { it.slug }

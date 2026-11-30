@@ -8,12 +8,17 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.freestream.app.data.local.AppThemeMode
+
+val LocalIsDarkTheme = compositionLocalOf { false }
 
 private val AppleLightColorScheme = lightColorScheme(
     primary = AppleBlueLight,
@@ -67,9 +72,16 @@ private val AppleShapes = Shapes(
 
 @Composable
 fun FreeStreamTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        AppThemeMode.SYSTEM -> systemDark
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+
     val colorScheme = if (darkTheme) AppleDarkColorScheme else AppleLightColorScheme
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -86,10 +98,12 @@ fun FreeStreamTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppleTypography,
-        shapes = AppleShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppleTypography,
+            shapes = AppleShapes,
+            content = content
+        )
+    }
 }

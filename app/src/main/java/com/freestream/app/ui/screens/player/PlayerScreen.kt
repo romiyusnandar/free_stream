@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -51,8 +52,10 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
@@ -73,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +101,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.freestream.app.data.local.AppPreferences
 import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.ResolvedPlayback
 import com.freestream.app.data.remote.StreamSource
@@ -105,10 +110,13 @@ import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.IosGroupedSection
 import com.freestream.app.ui.components.IosInsetDivider
 import com.freestream.app.ui.theme.AppleGold
+import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
 
 private const val CHROME_MOBILE_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+private val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
 private val BLOCKED_AD_HOST_KEYWORDS = listOf(
     "doubleclick.net",
@@ -166,26 +174,48 @@ private const val BLOCK_POPUP_JS = """
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
+    isInPipMode: Boolean,
+    onPipEligibleChanged: (Boolean) -> Unit,
+    onRequestEnterPip: () -> Unit,
     onBackClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+    val isPipEnabled by AppPreferences.pipEnabledState
+    val isAutoNextEnabled by AppPreferences.autoNextEnabledState
     val context = LocalContext.current
     val activity = context as? Activity
 
-    // Fullscreen state for WebView custom view
     var webCustomView by remember { mutableStateOf<View?>(null) }
     var webCustomViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-
-    // Fullscreen state for Native ExoPlayer
     var isNativeFullscreen by remember { mutableStateOf(false) }
 
-    // Apple-style bottom sheet & dialogs
     var showServerSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
 
     var reloadNonce by remember { mutableIntStateOf(0) }
     var webLoadProgress by remember { mutableIntStateOf(0) }
+
+    val resolved = uiState.resolvedPlayback
+    val isNativeVideoActive = resolved is ResolvedPlayback.NativeVideo
+
+    LaunchedEffect(isNativeVideoActive, isPipEnabled) {
+        onPipEligibleChanged(isNativeVideoActive && isPipEnabled)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onPipEligibleChanged(false)
+            webCustomViewCallback?.onCustomViewHidden()
+            activity?.let { act ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
+                    show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
 
     fun setSystemFullscreen(enabled: Boolean) {
         activity?.let { act ->
@@ -218,13 +248,6 @@ fun PlayerScreen(
         setSystemFullscreen(fullscreen)
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            webCustomViewCallback?.onCustomViewHidden()
-            setSystemFullscreen(false)
-        }
-    }
-
     BackHandler(enabled = webCustomView != null || isNativeFullscreen) {
         if (webCustomView != null) {
             exitWebFullscreen()
@@ -233,7 +256,6 @@ fun PlayerScreen(
         }
     }
 
-    val resolved = uiState.resolvedPlayback
     val sortedEpisodes = remember(uiState.allEpisodes, uiState.ascendingOrder) {
         if (uiState.ascendingOrder) {
             uiState.allEpisodes.sortedBy { it.episodeNumber }
@@ -242,14 +264,16 @@ fun PlayerScreen(
         }
     }
 
+    val expandedVideoOnly = isNativeFullscreen || isInPipMode
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (isNativeFullscreen) Color.Black else MaterialTheme.colorScheme.background)
+                .background(if (expandedVideoOnly) Color.Black else MaterialTheme.colorScheme.background)
         ) {
-            // Cinema Black Status Bar Header (merges seamlessly with full-bleed player)
-            if (!isNativeFullscreen) {
+            // Cinema Black Status Bar Header
+            if (!expandedVideoOnly) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -268,12 +292,14 @@ fun PlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
-                        FloatingBackPill(
-                            onClick = onBackClick,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp)
-                        )
+                        if (!isInPipMode) {
+                            FloatingBackPill(
+                                onClick = onBackClick,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp)
+                            )
+                        }
                     }
                 }
 
@@ -303,9 +329,9 @@ fun PlayerScreen(
                     val currentEp = uiState.currentEpisode
                     val anime = uiState.anime
 
-                    // 1. Full-Bleed Cinema Video Player (expands seamlessly to fullscreen)
+                    // 1. Full-Bleed Cinema Video Player
                     Box(
-                        modifier = if (isNativeFullscreen) {
+                        modifier = if (expandedVideoOnly) {
                             Modifier
                                 .fillMaxSize()
                                 .background(Color.Black)
@@ -327,11 +353,13 @@ fun PlayerScreen(
                                         color = Color.White,
                                         modifier = Modifier.size(32.dp)
                                     )
-                                    Text(
-                                        text = "Menyiapkan video...",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.8f)
-                                    )
+                                    if (!isInPipMode) {
+                                        Text(
+                                            text = "Menyiapkan video...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.8f)
+                                        )
+                                    }
                                 }
                             }
 
@@ -339,7 +367,18 @@ fun PlayerScreen(
                                 NativeExoPlayerView(
                                     videoUrl = resolved.videoUrl,
                                     referer = resolved.referer,
+                                    initialPositionMs = uiState.resumePositionMs,
+                                    playbackSpeed = uiState.playbackSpeed,
                                     isFullscreen = isNativeFullscreen,
+                                    isInPipMode = isInPipMode,
+                                    onProgressUpdate = { pos, dur ->
+                                        viewModel.savePlaybackProgress(pos, dur)
+                                    },
+                                    onVideoEnded = {
+                                        if (isAutoNextEnabled) {
+                                            viewModel.playNextEpisodeIfAvailable()
+                                        }
+                                    },
                                     onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
                                 )
                             }
@@ -357,7 +396,7 @@ fun PlayerScreen(
                                     onExitFullscreen = { exitWebFullscreen() }
                                 )
 
-                                if (webLoadProgress in 1..99) {
+                                if (webLoadProgress in 1..99 && !isInPipMode) {
                                     LinearProgressIndicator(
                                         progress = { webLoadProgress / 100f },
                                         modifier = Modifier
@@ -379,8 +418,7 @@ fun PlayerScreen(
                             }
                         }
 
-                        // Floating Apple-style translucent Back button on top-left of video
-                        if (!isNativeFullscreen) {
+                        if (!expandedVideoOnly) {
                             FloatingBackPill(
                                 onClick = onBackClick,
                                 modifier = Modifier
@@ -391,7 +429,7 @@ fun PlayerScreen(
                     }
 
                     // 2. Apple TV+ Cinema Details, Action Bar & Thumbnail Episode List
-                    if (!isNativeFullscreen) {
+                    if (!expandedVideoOnly) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
@@ -402,7 +440,6 @@ fun PlayerScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            // Report Feedback Banner
                             if (uiState.reportMessage != null) {
                                 item {
                                     Surface(
@@ -421,7 +458,6 @@ fun PlayerScreen(
                                 }
                             }
 
-                            // Episode Header Metadata + Title
                             if (currentEp != null && anime != null) {
                                 item {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -510,6 +546,30 @@ fun PlayerScreen(
                                                 label = "Server",
                                                 onClick = { showServerSheet = true }
                                             )
+                                        }
+                                        if (isNativeVideoActive) {
+                                            item {
+                                                val speedLabel = if (uiState.playbackSpeed == 1.0f) {
+                                                    "1x"
+                                                } else {
+                                                    "${uiState.playbackSpeed}x"
+                                                }
+                                                AppleActionPill(
+                                                    icon = Icons.Rounded.Speed,
+                                                    label = speedLabel,
+                                                    isHighlighted = uiState.playbackSpeed != 1.0f,
+                                                    onClick = { showSpeedSheet = true }
+                                                )
+                                            }
+                                        }
+                                        if (isNativeVideoActive && isPipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            item {
+                                                AppleActionPill(
+                                                    icon = Icons.Rounded.PictureInPictureAlt,
+                                                    label = "PiP",
+                                                    onClick = onRequestEnterPip
+                                                )
+                                            }
                                         }
                                         item {
                                             AppleActionPill(
@@ -730,7 +790,7 @@ fun PlayerScreen(
 
     // Apple-style Server & Quality Bottom Sheet
     val streams = uiState.currentEpisode?.streams.orEmpty()
-    if (showServerSheet && streams.isNotEmpty()) {
+    if (showServerSheet && streams.isNotEmpty() && !isInPipMode) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showServerSheet = false },
@@ -773,8 +833,70 @@ fun PlayerScreen(
         }
     }
 
-    // Report Confirmation Dialog
-    if (showReportDialog) {
+    // Apple-style Playback Speed Bottom Sheet
+    if (showSpeedSheet && !isInPipMode) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSpeedSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Kecepatan Putar",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+
+                IosGroupedSection {
+                    SPEED_OPTIONS.forEachIndexed { index, speed ->
+                        if (index > 0) {
+                            IosInsetDivider(startPadding = 16.dp)
+                        }
+                        val selected = uiState.playbackSpeed == speed
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showSpeedSheet = false
+                                    viewModel.setPlaybackSpeed(speed)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (speed == 1.0f) "Normal (1.0x)" else "${speed}x",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Dipilih",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showReportDialog && !isInPipMode) {
         val epLabel = uiState.currentEpisode?.formattedNumber ?: "-"
         val serverLabel = uiState.selectedStream?.let { "${it.serverName.uppercase()} (${it.quality})" } ?: "server ini"
         IosAlertDialog(
@@ -1023,11 +1145,18 @@ private fun ServerSheetRow(
 private fun NativeExoPlayerView(
     videoUrl: String,
     referer: String?,
+    initialPositionMs: Long,
+    playbackSpeed: Float,
     isFullscreen: Boolean,
+    isInPipMode: Boolean,
+    onProgressUpdate: (positionMs: Long, durationMs: Long) -> Unit,
+    onVideoEnded: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
     val context = LocalContext.current
     var isBuffering by remember { mutableStateOf(true) }
+    val latestOnProgress by rememberUpdatedState(onProgressUpdate)
+    val latestOnEnded by rememberUpdatedState(onVideoEnded)
 
     val exoPlayer = remember(videoUrl) {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
@@ -1044,19 +1173,61 @@ private fun NativeExoPlayerView(
             .build()
             .apply {
                 setMediaItem(MediaItem.fromUri(videoUrl))
+                if (initialPositionMs > 0L) {
+                    seekTo(initialPositionMs)
+                }
+                setPlaybackSpeed(playbackSpeed)
                 playWhenReady = true
                 prepare()
             }
+    }
+
+    LaunchedEffect(playbackSpeed, exoPlayer) {
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+    }
+
+    // Periodically save playback progress every 5 seconds
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            delay(5_000L)
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L && pos >= 0L) {
+                latestOnProgress(pos, dur)
+            }
+        }
     }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_ENDED) {
+                    val dur = exoPlayer.duration
+                    if (dur > 0L) {
+                        latestOnProgress(dur, dur)
+                    }
+                    latestOnEnded()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) {
+                    val dur = exoPlayer.duration
+                    val pos = exoPlayer.currentPosition
+                    if (dur > 0L && pos >= 0L) {
+                        latestOnProgress(pos, dur)
+                    }
+                }
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L && pos >= 0L) {
+                latestOnProgress(pos, dur)
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -1071,7 +1242,7 @@ private fun NativeExoPlayerView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
-                    useController = true
+                    useController = !isInPipMode
                     keepScreenOn = true
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     layoutParams = ViewGroup.LayoutParams(
@@ -1083,6 +1254,10 @@ private fun NativeExoPlayerView(
             update = { view ->
                 if (view.player != exoPlayer) {
                     view.player = exoPlayer
+                }
+                view.useController = !isInPipMode
+                if (isInPipMode) {
+                    view.hideController()
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -1097,22 +1272,23 @@ private fun NativeExoPlayerView(
             )
         }
 
-        // Clean Apple-style fullscreen toggle button (top-right)
-        IconButton(
-            onClick = onToggleFullscreen,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-        ) {
-            Icon(
-                imageVector = if (isFullscreen) {
-                    Icons.Rounded.FullscreenExit
-                } else {
-                    Icons.Rounded.Fullscreen
-                },
-                contentDescription = if (isFullscreen) "Keluar layar penuh" else "Layar penuh",
-                tint = Color.White
-            )
+        if (!isInPipMode) {
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isFullscreen) {
+                        Icons.Rounded.FullscreenExit
+                    } else {
+                        Icons.Rounded.Fullscreen
+                    },
+                    contentDescription = if (isFullscreen) "Keluar layar penuh" else "Layar penuh",
+                    tint = Color.White
+                )
+            }
         }
     }
 }

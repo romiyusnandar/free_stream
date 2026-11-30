@@ -1,11 +1,14 @@
 package com.freestream.app
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +47,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.freestream.app.data.local.AppPreferences
 import com.freestream.app.data.repository.AnimeRepository
 import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.IosGlassTabBar
@@ -73,6 +78,9 @@ class MainActivity : ComponentActivity() {
     private var availableUpdate: UpdateManager.UpdateInfo? by mutableStateOf(null)
     private var pendingUpdateDialog: UpdateManager.UpdateInfo? by mutableStateOf(null)
 
+    private var isInPipMode by mutableStateOf(false)
+    private var isPipEligible = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updateManager = UpdateManager(applicationContext)
@@ -83,11 +91,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val repository = (application as FreeStreamApp).repository
         setContent {
-            FreeStreamTheme {
+            val themeMode by AppPreferences.themeModeState
+            FreeStreamTheme(themeMode = themeMode) {
                 val updateStatus by UpdateManager.updateStatusState
                 FreeStreamRoot(
                     repository = repository,
                     appVersion = currentAppVersion(),
+                    isInPipMode = isInPipMode,
+                    onPipEligibleChanged = { eligible -> isPipEligible = eligible },
+                    onRequestEnterPip = { enterPipIfPossible() },
                     isAutoUpdateEnabled = isAutoUpdateEnabled,
                     updateStatus = updateStatus,
                     availableUpdate = availableUpdate,
@@ -119,6 +131,33 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isPipEligible && AppPreferences.pipEnabledState.value) {
+            enterPipIfPossible()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    private fun enterPipIfPossible() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
         }
     }
 
@@ -255,6 +294,9 @@ class MainActivity : ComponentActivity() {
 private fun FreeStreamRoot(
     repository: AnimeRepository,
     appVersion: String,
+    isInPipMode: Boolean,
+    onPipEligibleChanged: (Boolean) -> Unit,
+    onRequestEnterPip: () -> Unit,
     isAutoUpdateEnabled: Boolean,
     updateStatus: String,
     availableUpdate: UpdateManager.UpdateInfo?,
@@ -267,6 +309,7 @@ private fun FreeStreamRoot(
 ) {
     val navController = rememberNavController()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingExploreGenre by rememberSaveable { mutableStateOf<String?>(null) }
 
     val tabItems = listOf(
         IosTabItem(label = "Beranda", icon = Icons.Rounded.PlayCircle),
@@ -281,6 +324,12 @@ private fun FreeStreamRoot(
 
     fun navigateToPlayer(slug: String, episodeId: String) {
         navController.navigate("player/${Uri.encode(slug)}/${Uri.encode(episodeId)}")
+    }
+
+    fun navigateToGenreInExplore(genre: String) {
+        pendingExploreGenre = genre
+        selectedTab = 1
+        navController.popBackStack("main_tabs", inclusive = false)
     }
 
     val routeSlideSpec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
@@ -312,8 +361,13 @@ private fun FreeStreamRoot(
             val exploreVm: ExploreViewModel = viewModel(factory = ExploreViewModel.Factory(repository))
             val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
 
+            LaunchedEffect(pendingExploreGenre) {
+                val genre = pendingExploreGenre ?: return@LaunchedEffect
+                exploreVm.onGenreSelected(genre)
+                pendingExploreGenre = null
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
-                // AdSkip-style directional slide + fade tab transition
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
@@ -361,7 +415,6 @@ private fun FreeStreamRoot(
                     }
                 }
 
-                // AdSkip-style Liquid Glass floating pill tab bar with sliding indicator
                 IosGlassTabBar(
                     items = tabItems,
                     selectedIndex = selectedTab,
@@ -386,6 +439,7 @@ private fun FreeStreamRoot(
                 viewModel = vm,
                 onBackClick = { navController.popBackStack() },
                 onAnimeClick = ::navigateToDetail,
+                onGenreClick = ::navigateToGenreInExplore,
                 onEpisodeClick = ::navigateToPlayer
             )
         }
@@ -405,12 +459,15 @@ private fun FreeStreamRoot(
             )
             PlayerScreen(
                 viewModel = vm,
+                isInPipMode = isInPipMode,
+                onPipEligibleChanged = onPipEligibleChanged,
+                onRequestEnterPip = onRequestEnterPip,
                 onBackClick = { navController.popBackStack() }
             )
         }
     }
 
-    if (pendingUpdateDialog != null) {
+    if (pendingUpdateDialog != null && !isInPipMode) {
         IosAlertDialog(
             title = "Pembaruan Tersedia",
             message = "Versi baru FreeStream v${pendingUpdateDialog.newVersion} sudah tersedia. Unduh dan pasang sekarang?",

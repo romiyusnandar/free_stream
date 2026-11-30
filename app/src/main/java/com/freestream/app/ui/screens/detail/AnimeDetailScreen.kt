@@ -66,6 +66,7 @@ fun AnimeDetailScreen(
     viewModel: AnimeDetailViewModel,
     onBackClick: () -> Unit,
     onAnimeClick: (String) -> Unit,
+    onGenreClick: (String) -> Unit,
     onEpisodeClick: (animeSlug: String, episodeId: String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -302,6 +303,7 @@ fun AnimeDetailScreen(
                             ) {
                                 anime.genres.forEach { genre ->
                                     Surface(
+                                        onClick = { onGenreClick(genre) },
                                         shape = RoundedCornerShape(100),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
@@ -309,7 +311,7 @@ fun AnimeDetailScreen(
                                         Text(
                                             text = genre,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
                                     }

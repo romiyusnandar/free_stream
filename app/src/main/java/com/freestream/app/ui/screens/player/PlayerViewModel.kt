@@ -27,6 +27,8 @@ data class PlayerUiState(
     val currentEpisode: EpisodeSummary? = null,
     val selectedStream: StreamSource? = null,
     val resolvedPlayback: ResolvedPlayback? = null,
+    val resumePositionMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
     val ascendingOrder: Boolean = false,
     val reportMessage: String? = null
 )
@@ -45,13 +47,13 @@ class PlayerViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private var resolveJob: Job? = null
+    private var latestKnownPositionMs: Long = 0L
 
     init {
         loadEpisode(initialEpisodeId)
     }
 
     private fun pickBestStream(streams: List<StreamSource>): StreamSource? {
-        // Prefer Filedon (supports native ad-free ExoPlayer extraction), 720p first
         return streams.firstOrNull {
             it.serverName.equals("filedon", ignoreCase = true) && it.quality.contains("720")
         } ?: streams.firstOrNull {
@@ -77,6 +79,17 @@ class PlayerViewModel(
                     return@launch
                 }
 
+                // Restore saved playback position if same episode & not already finished (>95%)
+                val savedHistory = repository.getAnimeHistory(detailRes.data.slug)
+                val resumePos = if (savedHistory != null && savedHistory.episodeId == target.id) {
+                    val nearEnd = savedHistory.durationMs > 0L &&
+                        savedHistory.positionMs.toFloat() / savedHistory.durationMs.toFloat() >= 0.95f
+                    if (nearEnd) 0L else savedHistory.positionMs
+                } else {
+                    0L
+                }
+                latestKnownPositionMs = resumePos
+
                 val defaultStream = pickBestStream(target.streams)
 
                 _uiState.update {
@@ -86,7 +99,8 @@ class PlayerViewModel(
                         allEpisodes = episodes,
                         currentEpisode = target,
                         selectedStream = defaultStream,
-                        resolvedPlayback = null
+                        resolvedPlayback = null,
+                        resumePositionMs = resumePos
                     )
                 }
 
@@ -100,7 +114,9 @@ class PlayerViewModel(
                     animePoster = detailRes.data.poster,
                     episodeId = target.id,
                     episodeNumber = target.episodeNumber,
-                    episodeTitle = target.title
+                    episodeTitle = target.title,
+                    positionMs = resumePos,
+                    durationMs = savedHistory?.takeIf { it.episodeId == target.id }?.durationMs ?: 0L
                 )
             } catch (e: Exception) {
                 _uiState.update {
@@ -118,6 +134,7 @@ class PlayerViewModel(
             it.copy(
                 selectedStream = stream,
                 resolvedPlayback = null,
+                resumePositionMs = latestKnownPositionMs,
                 reportMessage = null
             )
         }
@@ -126,7 +143,36 @@ class PlayerViewModel(
 
     fun reloadCurrentStream() {
         val current = _uiState.value.selectedStream ?: return
+        _uiState.update { it.copy(resumePositionMs = latestKnownPositionMs) }
         resolveStream(current)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _uiState.update { it.copy(playbackSpeed = speed) }
+    }
+
+    fun savePlaybackProgress(positionMs: Long, durationMs: Long) {
+        if (positionMs < 0L || durationMs <= 0L) return
+        latestKnownPositionMs = positionMs
+        val anime = _uiState.value.anime ?: return
+        val ep = _uiState.value.currentEpisode ?: return
+        viewModelScope.launch {
+            repository.updatePlaybackProgress(
+                animeSlug = anime.slug,
+                episodeId = ep.id,
+                positionMs = positionMs,
+                durationMs = durationMs
+            )
+        }
+    }
+
+    fun playNextEpisodeIfAvailable(): Boolean {
+        val state = _uiState.value
+        val current = state.currentEpisode ?: return false
+        val idx = state.allEpisodes.indexOfFirst { it.id == current.id }
+        val next = state.allEpisodes.getOrNull(idx + 1) ?: return false
+        selectEpisode(next)
+        return true
     }
 
     private fun resolveStream(stream: StreamSource) {
@@ -146,11 +192,13 @@ class PlayerViewModel(
     fun selectEpisode(episode: EpisodeSummary) {
         val anime = _uiState.value.anime ?: return
         val defaultStream = pickBestStream(episode.streams)
+        latestKnownPositionMs = 0L
         _uiState.update {
             it.copy(
                 currentEpisode = episode,
                 selectedStream = defaultStream,
                 resolvedPlayback = null,
+                resumePositionMs = 0L,
                 reportMessage = null
             )
         }
@@ -164,7 +212,9 @@ class PlayerViewModel(
                 animePoster = anime.poster,
                 episodeId = episode.id,
                 episodeNumber = episode.episodeNumber,
-                episodeTitle = episode.title
+                episodeTitle = episode.title,
+                positionMs = 0L,
+                durationMs = 0L
             )
         }
     }

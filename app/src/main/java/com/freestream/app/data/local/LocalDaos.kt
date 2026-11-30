@@ -29,8 +29,23 @@ interface WatchHistoryDao {
     @Query("SELECT * FROM watch_history WHERE animeSlug = :slug LIMIT 1")
     fun observeAnimeHistory(slug: String): Flow<WatchHistoryEntity?>
 
+    @Query("SELECT * FROM watch_history WHERE animeSlug = :slug LIMIT 1")
+    suspend fun getAnimeHistory(slug: String): WatchHistoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHistory(history: WatchHistoryEntity)
+
+    @Query(
+        "UPDATE watch_history SET positionMs = :positionMs, durationMs = :durationMs, watchedAt = :watchedAt " +
+            "WHERE animeSlug = :animeSlug AND episodeId = :episodeId"
+    )
+    suspend fun updatePlaybackProgress(
+        animeSlug: String,
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long,
+        watchedAt: Long = System.currentTimeMillis()
+    )
 
     @Query("DELETE FROM watch_history WHERE animeSlug = :slug")
     suspend fun deleteHistoryItem(slug: String)

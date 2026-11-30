@@ -23,7 +23,9 @@ data class WatchHistoryEntity(
     val episodeId: String,
     val episodeNumber: Double,
     val episodeTitle: String,
-    val watchedAt: Long = System.currentTimeMillis()
+    val watchedAt: Long = System.currentTimeMillis(),
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
 ) {
     val formattedEpisodeNumber: String
         get() = if (episodeNumber % 1.0 == 0.0) {
@@ -31,4 +33,30 @@ data class WatchHistoryEntity(
         } else {
             episodeNumber.toString()
         }
+
+    val progressFraction: Float
+        get() = if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    val formattedProgressTime: String?
+        get() = if (durationMs > 0L && positionMs > 0L) {
+            "${formatDuration(positionMs)} / ${formatDuration(durationMs)}"
+        } else {
+            null
+        }
+}
+
+private fun formatDuration(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%02d:%02d", minutes, seconds)
+    }
 }

@@ -1,5 +1,7 @@
 package com.freestream.app.ui.screens.settings
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -23,8 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -32,17 +37,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import com.freestream.app.data.local.AppPreferences
+import com.freestream.app.data.local.AppThemeMode
+import com.freestream.app.data.local.TitleLanguage
 import com.freestream.app.ui.components.IosGroupedSection
 import com.freestream.app.ui.components.IosIconBadge
 import com.freestream.app.ui.components.IosInsetDivider
+import com.freestream.app.ui.components.IosSegmentedControl
 import com.freestream.app.ui.components.IosSwitch
 import com.freestream.app.updater.UpdateManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -54,9 +76,25 @@ fun SettingsScreen(
     onCheckUpdateManual: () -> Unit,
     onShowUpdateDialog: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val themeMode by AppPreferences.themeModeState
+    val titleLanguage by AppPreferences.titleLanguageState
+    val isPipEnabled by AppPreferences.pipEnabledState
+    val isAutoNextEnabled by AppPreferences.autoNextEnabledState
+
+    var cacheSizeBytes by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        cacheSizeBytes = withContext(Dispatchers.IO) { computeImageCacheBytes(context) }
+    }
+
     val isCheckingUpdate = updateStatus == UpdateManager.STATUS_CHECKING
     val indigoColor = Color(0xFF5856D6)
     val tealColor = Color(0xFF32ADE6)
+    val purpleColor = Color(0xFFAF52DE)
+    val orangeColor = Color(0xFFFF9500)
 
     Column(
         modifier = Modifier
@@ -66,7 +104,6 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        // iOS Large Title Header
         Text(
             text = "Pengaturan",
             style = MaterialTheme.typography.displaySmall,
@@ -76,12 +113,180 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
+        // Tampilan & Preferensi Section
+        IosGroupedSection(header = "Tampilan & Preferensi") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Tema Aplikasi",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                IosSegmentedControl(
+                    options = listOf("Sistem", "Terang", "Gelap"),
+                    selectedIndex = when (themeMode) {
+                        AppThemeMode.SYSTEM -> 0
+                        AppThemeMode.LIGHT -> 1
+                        AppThemeMode.DARK -> 2
+                    },
+                    onOptionSelected = { index ->
+                        val next = when (index) {
+                            1 -> AppThemeMode.LIGHT
+                            2 -> AppThemeMode.DARK
+                            else -> AppThemeMode.SYSTEM
+                        }
+                        AppPreferences.setThemeMode(context, next)
+                    }
+                )
+            }
+
+            IosInsetDivider(startPadding = 16.dp)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Bahasa Judul Anime",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                IosSegmentedControl(
+                    options = listOf("Jepang", "Inggris"),
+                    selectedIndex = if (titleLanguage == TitleLanguage.JAPANESE) 0 else 1,
+                    onOptionSelected = { index ->
+                        val next = if (index == 0) TitleLanguage.JAPANESE else TitleLanguage.ENGLISH
+                        AppPreferences.setTitleLanguage(context, next)
+                    }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Pemutar Video Section
+        IosGroupedSection(
+            header = "Pemutar Video",
+            footer = "Picture-in-Picture dan Putar Otomatis aktif saat menggunakan Native Player."
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    backgroundColor = purpleColor
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Picture-in-Picture (PiP)",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Nonton di jendela kecil saat keluar aplikasi",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                IosSwitch(
+                    checked = isPipEnabled,
+                    onCheckedChange = { AppPreferences.setPipEnabled(context, it) }
+                )
+            }
+
+            IosInsetDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(
+                    icon = Icons.Rounded.SkipNext,
+                    backgroundColor = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Putar Otomatis Episode",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Lanjut otomatis ke episode berikutnya",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                IosSwitch(
+                    checked = isAutoNextEnabled,
+                    onCheckedChange = { AppPreferences.setAutoNextEnabled(context, it) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Penyimpanan Section
+        IosGroupedSection(header = "Penyimpanan") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { clearImageCache(context) }
+                            cacheSizeBytes = withContext(Dispatchers.IO) { computeImageCacheBytes(context) }
+                            Toast.makeText(context, "Cache gambar berhasil dibersihkan", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(
+                    icon = Icons.Rounded.CleaningServices,
+                    backgroundColor = orangeColor
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hapus Cache Gambar",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Terpakai ${formatBytes(cacheSizeBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
         // Pembaruan Aplikasi Section (AdSkip style)
         IosGroupedSection(
             header = "Pembaruan Aplikasi",
             footer = "Jika pembaruan otomatis aktif, FreeStream akan memeriksa rilis terbaru dari GitHub saat aplikasi dibuka."
         ) {
-            // Auto Update Switch Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -118,7 +323,6 @@ fun SettingsScreen(
 
             IosInsetDivider()
 
-            // Manual Check Update Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -206,12 +410,10 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         // Tentang Aplikasi Section
-        IosGroupedSection(
-            header = "Tentang Aplikasi"
-        ) {
+        IosGroupedSection(header = "Tentang Aplikasi") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -241,6 +443,37 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(110.dp))
     }
+}
+
+private fun computeImageCacheBytes(context: Context): Long {
+    val coilDir = File(context.cacheDir, "image_cache")
+    val targetDir = if (coilDir.exists()) coilDir else context.cacheDir
+    return dirSize(targetDir)
+}
+
+private fun clearImageCache(context: Context) {
+    runCatching {
+        val loader = SingletonImageLoader.get(context)
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+    }
+    runCatching {
+        File(context.cacheDir, "image_cache").deleteRecursively()
+    }
+}
+
+private fun dirSize(file: File): Long {
+    if (!file.exists()) return 0L
+    if (file.isFile) return file.length()
+    return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
 }
 
 private fun updateStatusLabel(status: String): String = when (status) {

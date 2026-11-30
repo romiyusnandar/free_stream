@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.freestream.app.ui.theme.AppleGreen
 import com.freestream.app.ui.theme.AppleRed
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 
 data class IosTabItem(
     val label: String,
@@ -198,7 +198,7 @@ fun IosSegmentedControl(
     onOptionSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val trackColor = if (isDark) Color(0xFF2C2C2E) else Color(0x1F767680)
     val thumbColor = if (isDark) Color(0xFF636366) else Color.White
 
@@ -272,7 +272,7 @@ fun IosAlertDialog(
     onDismiss: () -> Unit,
     isDestructiveConfirm: Boolean = false
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -363,7 +363,7 @@ fun IosGlassTabBar(
     onItemClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val glassShape = CircleShape
 
     val glassFill = if (isDark) {

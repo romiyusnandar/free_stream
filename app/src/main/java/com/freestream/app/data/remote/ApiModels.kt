@@ -1,5 +1,7 @@
 package com.freestream.app.data.remote
 
+import com.freestream.app.data.local.AppPreferences
+import com.freestream.app.data.local.TitleLanguage
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -19,7 +21,10 @@ data class AnimeListItem(
     @SerialName("is_new_episode") val isNewEpisode: Boolean = false
 ) {
     val displayTitle: String
-        get() = titleJapanese.ifBlank { titleEnglish.ifBlank { slug } }
+        get() = when (AppPreferences.titleLanguageState.value) {
+            TitleLanguage.JAPANESE -> titleJapanese.ifBlank { titleEnglish.ifBlank { slug } }
+            TitleLanguage.ENGLISH -> titleEnglish.ifBlank { titleJapanese.ifBlank { slug } }
+        }
 }
 
 @Serializable
@@ -44,7 +49,10 @@ data class AnimeDetail(
     @SerialName("created_at") val createdAt: String = ""
 ) {
     val displayTitle: String
-        get() = titleJapanese.ifBlank { titleEnglish.ifBlank { slug } }
+        get() = when (AppPreferences.titleLanguageState.value) {
+            TitleLanguage.JAPANESE -> titleJapanese.ifBlank { titleEnglish.ifBlank { slug } }
+            TitleLanguage.ENGLISH -> titleEnglish.ifBlank { titleJapanese.ifBlank { slug } }
+        }
 }
 
 @Serializable

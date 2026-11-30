@@ -89,14 +89,30 @@ class AnimeRepository(
     fun observeAnimeHistory(slug: String): Flow<WatchHistoryEntity?> =
         watchHistoryDao.observeAnimeHistory(slug)
 
+    suspend fun getAnimeHistory(slug: String): WatchHistoryEntity? =
+        watchHistoryDao.getAnimeHistory(slug)
+
     suspend fun recordWatchHistory(
         animeSlug: String,
         animeTitle: String,
         animePoster: String,
         episodeId: String,
         episodeNumber: Double,
-        episodeTitle: String
+        episodeTitle: String,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L
     ) {
+        val existing = watchHistoryDao.getAnimeHistory(animeSlug)
+        val preservedPos = if (existing != null && existing.episodeId == episodeId && positionMs == 0L) {
+            existing.positionMs
+        } else {
+            positionMs
+        }
+        val preservedDur = if (existing != null && existing.episodeId == episodeId && durationMs == 0L) {
+            existing.durationMs
+        } else {
+            durationMs
+        }
         watchHistoryDao.upsertHistory(
             WatchHistoryEntity(
                 animeSlug = animeSlug,
@@ -105,8 +121,24 @@ class AnimeRepository(
                 episodeId = episodeId,
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
-                watchedAt = System.currentTimeMillis()
+                watchedAt = System.currentTimeMillis(),
+                positionMs = preservedPos,
+                durationMs = preservedDur
             )
+        )
+    }
+
+    suspend fun updatePlaybackProgress(
+        animeSlug: String,
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        watchHistoryDao.updatePlaybackProgress(
+            animeSlug = animeSlug,
+            episodeId = episodeId,
+            positionMs = positionMs,
+            durationMs = durationMs
         )
     }
 
