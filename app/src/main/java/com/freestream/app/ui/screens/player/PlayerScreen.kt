@@ -16,6 +16,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -53,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +74,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import com.freestream.app.data.remote.ResolvedPlayback
 import com.freestream.app.ui.components.ErrorStateCard
 import java.io.ByteArrayInputStream
 
@@ -93,6 +105,10 @@ private val BLOCKED_AD_HOST_KEYWORDS = listOf(
     "highperformanceformat",
     "profitablegate",
     "profitablecpmrate",
+    "effectivecpmnetwork.com",
+    "humeraldurezza.com",
+    "bvtpk.com",
+    "clarity.ms",
     "ad-maven",
     "admaven",
     "trafficjunky",
@@ -106,7 +122,6 @@ private val BLOCKED_AD_HOST_KEYWORDS = listOf(
     "taboola.com",
     "histats.com",
     "mc.yandex.ru",
-    "yandex.ru/metrika",
     "googletagmanager.com",
     "betteradsystem",
     "topcreativeformat",
@@ -117,44 +132,10 @@ private val BLOCKED_AD_HOST_KEYWORDS = listOf(
     "adskeeper"
 )
 
-private const val AD_OVERLAY_CLEANER_JS = """
+private const val BLOCK_POPUP_JS = """
 (function() {
   try {
-    // Prevent popunder/new-tab ad hijacking on video play clicks
     window.open = function() { return null; };
-
-    function cleanOverlays() {
-      var nodes = document.querySelectorAll('div, a, section, aside, iframe');
-      var vw = window.innerWidth || 1;
-      var vh = window.innerHeight || 1;
-      for (var i = 0; i < nodes.length; i++) {
-        var el = nodes[i];
-        if (!el || el.tagName === 'VIDEO') continue;
-        if (el.querySelector && el.querySelector('video, .jwplayer, .plyr, .vjs-tech')) continue;
-
-        var style = window.getComputedStyle(el);
-        var pos = style.position;
-        var z = parseInt(style.zIndex, 10) || 0;
-        var rect = el.getBoundingClientRect();
-
-        // Remove known ad overlays: high z-index full-screen transparent clickjackers or external ad links
-        var isFullCover = rect.width >= vw * 0.7 && rect.height >= vh * 0.7;
-        var isTransparent = parseFloat(style.opacity || '1') < 0.15 || style.backgroundColor === 'rgba(0, 0, 0, 0)' || style.backgroundColor === 'transparent';
-        if ((pos === 'fixed' || pos === 'absolute') && z >= 999 && isFullCover && isTransparent) {
-          el.style.setProperty('display', 'none', 'important');
-          el.style.setProperty('pointer-events', 'none', 'important');
-        }
-
-        // Hide ad anchor overlays
-        if (el.tagName === 'A' && el.target === '_blank' && (pos === 'fixed' || pos === 'absolute')) {
-          el.style.setProperty('display', 'none', 'important');
-          el.style.setProperty('pointer-events', 'none', 'important');
-        }
-      }
-    }
-
-    cleanOverlays();
-    setInterval(cleanOverlays, 1200);
   } catch (e) {}
 })();
 """
@@ -168,34 +149,65 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
 
-    var customView by remember { mutableStateOf<View?>(null) }
-    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-    var reloadNonce by remember { mutableIntStateOf(0) }
-    var loadProgress by remember { mutableIntStateOf(0) }
+    // Fullscreen state for WebView custom view
+    var webCustomView by remember { mutableStateOf<View?>(null) }
+    var webCustomViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
-    fun exitFullscreen() {
-        customViewCallback?.onCustomViewHidden()
-        customView = null
-        customViewCallback = null
+    // Fullscreen state for Native ExoPlayer
+    var isNativeFullscreen by remember { mutableStateOf(false) }
+
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var webLoadProgress by remember { mutableIntStateOf(0) }
+
+    fun setSystemFullscreen(enabled: Boolean) {
         activity?.let { act ->
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            act.requestedOrientation = if (enabled) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
             WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
-                show(WindowInsetsCompat.Type.systemBars())
+                if (enabled) {
+                    systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
 
+    fun exitWebFullscreen() {
+        webCustomViewCallback?.onCustomViewHidden()
+        webCustomView = null
+        webCustomViewCallback = null
+        setSystemFullscreen(false)
+    }
+
+    fun toggleNativeFullscreen(fullscreen: Boolean) {
+        isNativeFullscreen = fullscreen
+        setSystemFullscreen(fullscreen)
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            exitFullscreen()
+            webCustomViewCallback?.onCustomViewHidden()
+            setSystemFullscreen(false)
         }
     }
 
-    BackHandler(enabled = customView != null) {
-        exitFullscreen()
+    BackHandler(enabled = webCustomView != null || isNativeFullscreen) {
+        if (webCustomView != null) {
+            exitWebFullscreen()
+        } else if (isNativeFullscreen) {
+            toggleNativeFullscreen(false)
+        }
     }
 
-    if (customView != null) {
+    // WebView Fullscreen
+    val resolved = uiState.resolvedPlayback
+    if (webCustomView != null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -212,7 +224,7 @@ fun PlayerScreen(
                 },
                 update = { container ->
                     container.removeAllViews()
-                    customView?.let { view ->
+                    webCustomView?.let { view ->
                         (view.parent as? ViewGroup)?.removeView(view)
                         container.addView(
                             view,
@@ -232,68 +244,80 @@ fun PlayerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .background(if (isNativeFullscreen) Color.Black else MaterialTheme.colorScheme.background)
+            .then(if (isNativeFullscreen) Modifier else Modifier.statusBarsPadding())
     ) {
-        // Minimal Apple-style Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBackClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Kembali",
-                    tint = MaterialTheme.colorScheme.onBackground
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = uiState.anime?.displayTitle ?: "Memuat...",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                uiState.currentEpisode?.let { ep ->
-                    Text(
-                        text = "Episode ${ep.formattedNumber}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (uiState.selectedStream != null) {
-                IconButton(onClick = { reloadNonce++ }) {
+        // Minimal Apple-style Top Bar (hidden in native fullscreen)
+        if (!isNativeFullscreen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBackClick) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Muat ulang player",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
-                IconButton(
-                    onClick = {
-                        uiState.selectedStream?.url?.let { url ->
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = uiState.anime?.displayTitle ?: "Memuat...",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    uiState.currentEpisode?.let { ep ->
+                        val modeLabel = when (resolved) {
+                            is ResolvedPlayback.NativeVideo -> " • Native Player"
+                            is ResolvedPlayback.WebEmbed -> " • Web Player"
+                            null -> ""
+                        }
+                        Text(
+                            text = "Episode ${ep.formattedNumber}$modeLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (uiState.selectedStream != null) {
+                    IconButton(
+                        onClick = {
+                            reloadNonce++
+                            viewModel.reloadCurrentStream()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Muat ulang player",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            uiState.selectedStream?.url?.let { url ->
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
                             }
                         }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInBrowser,
+                            contentDescription = "Buka di browser",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInBrowser,
-                        contentDescription = "Buka di browser",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = { viewModel.reportCurrentStream() }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Flag,
-                        contentDescription = "Laporkan link rusak",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    IconButton(onClick = { viewModel.reportCurrentStream() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Flag,
+                            contentDescription = "Laporkan link rusak",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -323,63 +347,84 @@ fun PlayerScreen(
             }
 
             else -> {
-                val streamUrl = uiState.selectedStream?.url
                 val currentEp = uiState.currentEpisode
 
-                // 16:9 Embed Video WebView Container
+                // 16:9 Hybrid Video Container (expands seamlessly to fullscreen without recreating ExoPlayer)
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .background(Color.Black),
+                    modifier = if (isNativeFullscreen) {
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .background(Color.Black)
+                    },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!streamUrl.isNullOrBlank()) {
-                        EmbedVideoWebView(
-                            url = streamUrl,
-                            reloadNonce = reloadNonce,
-                            onProgressChanged = { loadProgress = it },
-                            onEnterFullscreen = { view, callback ->
-                                customView = view
-                                customViewCallback = callback
-                                activity?.let { act ->
-                                    act.requestedOrientation =
-                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                    WindowCompat.getInsetsController(
-                                        act.window,
-                                        act.window.decorView
-                                    ).apply {
-                                        systemBarsBehavior =
-                                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                                        hide(WindowInsetsCompat.Type.systemBars())
-                                    }
-                                }
-                            },
-                            onExitFullscreen = { exitFullscreen() }
-                        )
+                    when {
+                        uiState.isResolvingStream -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                                Text(
+                                    text = "Menyiapkan video...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
 
-                        if (loadProgress in 1..99) {
-                            LinearProgressIndicator(
-                                progress = { loadProgress / 100f },
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .height(2.5.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.Transparent
+                        resolved is ResolvedPlayback.NativeVideo -> {
+                            NativeExoPlayerView(
+                                videoUrl = resolved.videoUrl,
+                                referer = resolved.referer,
+                                isFullscreen = isNativeFullscreen,
+                                onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
                             )
                         }
-                    } else {
-                        Text(
-                            text = "Stream tidak tersedia untuk episode ini",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
+
+                        resolved is ResolvedPlayback.WebEmbed -> {
+                            EmbedVideoWebView(
+                                url = resolved.embedUrl,
+                                reloadNonce = reloadNonce,
+                                onProgressChanged = { webLoadProgress = it },
+                                onEnterFullscreen = { view, callback ->
+                                    webCustomView = view
+                                    webCustomViewCallback = callback
+                                    setSystemFullscreen(true)
+                                },
+                                onExitFullscreen = { exitWebFullscreen() }
+                            )
+
+                            if (webLoadProgress in 1..99) {
+                                LinearProgressIndicator(
+                                    progress = { webLoadProgress / 100f },
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(2.5.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.Transparent
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Text(
+                                text = "Stream tidak tersedia untuk episode ini",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
+                        }
                     }
                 }
 
-                // Controls, Server/Quality Picker, and Episode Switcher
-                LazyColumn(
+                // Controls, Server/Quality Picker, and Episode Switcher (hidden in native fullscreen)
+                if (!isNativeFullscreen) LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -491,7 +536,7 @@ fun PlayerScreen(
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                     Text(
-                                        text = "Jika satu server lambat atau gagal memuat, coba pindah server lain.",
+                                        text = "Server FILEDON diputar langsung di Native Player (tanpa iklan).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -586,6 +631,105 @@ fun PlayerScreen(
     }
 }
 
+@OptIn(UnstableApi::class)
+@Composable
+private fun NativeExoPlayerView(
+    videoUrl: String,
+    referer: String?,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit
+) {
+    val context = LocalContext.current
+    var isBuffering by remember { mutableStateOf(true) }
+
+    val exoPlayer = remember(videoUrl) {
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(CHROME_MOBILE_UA)
+            .setAllowCrossProtocolRedirects(true)
+            .apply {
+                if (!referer.isNullOrBlank()) {
+                    setDefaultRequestProperties(mapOf("Referer" to referer))
+                }
+            }
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(videoUrl))
+                playWhenReady = true
+                prepare()
+            }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(videoUrl) {
+        isBuffering = true
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = true
+                    keepScreenOn = true
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                if (view.player != exoPlayer) {
+                    view.player = exoPlayer
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isBuffering) {
+            CircularProgressIndicator(
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(36.dp)
+            )
+        }
+
+        // Clean Apple-style fullscreen toggle button (top-right)
+        IconButton(
+            onClick = onToggleFullscreen,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+        ) {
+            Icon(
+                imageVector = if (isFullscreen) {
+                    Icons.Rounded.FullscreenExit
+                } else {
+                    Icons.Rounded.Fullscreen
+                },
+                contentDescription = if (isFullscreen) "Keluar layar penuh" else "Layar penuh",
+                tint = Color.White
+            )
+        }
+    }
+}
+
 private fun isBlockedAdRequest(url: String): Boolean {
     val lower = url.lowercase()
     return BLOCKED_AD_HOST_KEYWORDS.any { keyword -> lower.contains(keyword) }
@@ -623,7 +767,6 @@ private fun EmbedVideoWebView(
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
-                    databaseEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     loadWithOverviewMode = true
                     useWideViewPort = true
@@ -661,7 +804,6 @@ private fun EmbedVideoWebView(
                         val targetBase = extractBaseDomain(targetHost)
                         val allowedBase = hostHolder.baseDomain
 
-                        // Block external popup/ad redirects leaving the embed domain
                         if (request?.isForMainFrame == true &&
                             allowedBase.isNotBlank() &&
                             targetBase.isNotBlank() &&
@@ -674,7 +816,7 @@ private fun EmbedVideoWebView(
 
                     override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                         super.onPageFinished(view, finishedUrl)
-                        view?.evaluateJavascript(AD_OVERLAY_CLEANER_JS, null)
+                        view?.evaluateJavascript(BLOCK_POPUP_JS, null)
                     }
                 }
 

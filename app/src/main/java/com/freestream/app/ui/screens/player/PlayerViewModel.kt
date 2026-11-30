@@ -5,8 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.freestream.app.data.remote.AnimeDetail
 import com.freestream.app.data.remote.EpisodeSummary
+import com.freestream.app.data.remote.ResolvedPlayback
+import com.freestream.app.data.remote.StreamExtractor
 import com.freestream.app.data.remote.StreamSource
 import com.freestream.app.data.repository.AnimeRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,11 +18,13 @@ import kotlinx.coroutines.launch
 
 data class PlayerUiState(
     val isLoading: Boolean = true,
+    val isResolvingStream: Boolean = false,
     val error: String? = null,
     val anime: AnimeDetail? = null,
     val allEpisodes: List<EpisodeSummary> = emptyList(),
     val currentEpisode: EpisodeSummary? = null,
     val selectedStream: StreamSource? = null,
+    val resolvedPlayback: ResolvedPlayback? = null,
     val reportMessage: String? = null
 )
 
@@ -32,8 +37,21 @@ class PlayerViewModel(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    private var resolveJob: Job? = null
+
     init {
         loadEpisode(initialEpisodeId)
+    }
+
+    private fun pickBestStream(streams: List<StreamSource>): StreamSource? {
+        // Prefer Filedon (supports native ad-free ExoPlayer extraction), 720p first
+        return streams.firstOrNull {
+            it.serverName.equals("filedon", ignoreCase = true) && it.quality.contains("720")
+        } ?: streams.firstOrNull {
+            it.serverName.equals("filedon", ignoreCase = true)
+        } ?: streams.firstOrNull {
+            it.quality.contains("720")
+        } ?: streams.firstOrNull()
     }
 
     fun loadEpisode(episodeId: String) {
@@ -52,9 +70,7 @@ class PlayerViewModel(
                     return@launch
                 }
 
-                // Prefer 720p or first available stream
-                val defaultStream = target.streams.firstOrNull { it.quality.contains("720") }
-                    ?: target.streams.firstOrNull()
+                val defaultStream = pickBestStream(target.streams)
 
                 _uiState.update {
                     it.copy(
@@ -62,11 +78,15 @@ class PlayerViewModel(
                         anime = detailRes.data,
                         allEpisodes = episodes,
                         currentEpisode = target,
-                        selectedStream = defaultStream
+                        selectedStream = defaultStream,
+                        resolvedPlayback = null
                     )
                 }
 
-                // Save local watch history automatically
+                if (defaultStream != null) {
+                    resolveStream(defaultStream)
+                }
+
                 repository.recordWatchHistory(
                     animeSlug = detailRes.data.slug,
                     animeTitle = detailRes.data.displayTitle,
@@ -87,19 +107,48 @@ class PlayerViewModel(
     }
 
     fun selectStream(stream: StreamSource) {
-        _uiState.update { it.copy(selectedStream = stream, reportMessage = null) }
+        _uiState.update {
+            it.copy(
+                selectedStream = stream,
+                resolvedPlayback = null,
+                reportMessage = null
+            )
+        }
+        resolveStream(stream)
+    }
+
+    fun reloadCurrentStream() {
+        val current = _uiState.value.selectedStream ?: return
+        resolveStream(current)
+    }
+
+    private fun resolveStream(stream: StreamSource) {
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingStream = true) }
+            val resolved = StreamExtractor.resolve(stream.url)
+            _uiState.update {
+                it.copy(
+                    isResolvingStream = false,
+                    resolvedPlayback = resolved
+                )
+            }
+        }
     }
 
     fun selectEpisode(episode: EpisodeSummary) {
         val anime = _uiState.value.anime ?: return
-        val defaultStream = episode.streams.firstOrNull { it.quality.contains("720") }
-            ?: episode.streams.firstOrNull()
+        val defaultStream = pickBestStream(episode.streams)
         _uiState.update {
             it.copy(
                 currentEpisode = episode,
                 selectedStream = defaultStream,
+                resolvedPlayback = null,
                 reportMessage = null
             )
+        }
+        if (defaultStream != null) {
+            resolveStream(defaultStream)
         }
         viewModelScope.launch {
             repository.recordWatchHistory(
@@ -133,10 +182,6 @@ class PlayerViewModel(
                 _uiState.update { it.copy(reportMessage = "Gagal mengirim laporan.") }
             }
         }
-    }
-
-    fun clearReportMessage() {
-        _uiState.update { it.copy(reportMessage = null) }
     }
 
     class Factory(
