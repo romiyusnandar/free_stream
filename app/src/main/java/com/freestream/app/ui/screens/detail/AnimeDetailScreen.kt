@@ -1,0 +1,560 @@
+package com.freestream.app.ui.screens.detail
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.freestream.app.data.remote.EpisodeSummary
+import com.freestream.app.ui.components.AnimePosterCard
+import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.SectionHeader
+import com.freestream.app.ui.components.ShimmerBox
+import com.freestream.app.ui.theme.AppleGold
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AnimeDetailScreen(
+    viewModel: AnimeDetailViewModel,
+    onBackClick: () -> Unit,
+    onAnimeClick: (String) -> Unit,
+    onEpisodeClick: (animeSlug: String, episodeId: String) -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+    val history by viewModel.watchHistory.collectAsStateWithLifecycle()
+    var expandSynopsis by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        when {
+            uiState.isLoading -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    ShimmerBox(modifier = Modifier.fillMaxWidth().height(380.dp), cornerRadius = 0.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ShimmerBox(modifier = Modifier.width(220.dp).height(28.dp), cornerRadius = 8.dp)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(48.dp), cornerRadius = 100.dp)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(80.dp), cornerRadius = 16.dp)
+                    }
+                }
+            }
+
+            uiState.error != null && uiState.anime == null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ErrorStateCard(
+                        message = uiState.error ?: "Gagal memuat detail",
+                        onRetry = { viewModel.loadDetail() }
+                    )
+                }
+            }
+
+            uiState.anime != null -> {
+                val anime = uiState.anime!!
+                val sortedEpisodes = remember(uiState.episodes, uiState.ascendingOrder) {
+                    if (uiState.ascendingOrder) {
+                        uiState.episodes.sortedBy { it.episodeNumber }
+                    } else {
+                        uiState.episodes.sortedByDescending { it.episodeNumber }
+                    }
+                }
+
+                // Determine primary CTA episode: resume last watched, or first episode
+                val primaryEpisode = remember(history, uiState.episodes) {
+                    history?.let { h -> uiState.episodes.find { it.id == h.episodeId } }
+                        ?: uiState.episodes.minByOrNull { it.episodeNumber }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 40.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    // Apple TV+ Hero Header
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                        ) {
+                            AsyncImage(
+                                model = anime.poster,
+                                contentDescription = anime.displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Black.copy(alpha = 0.45f),
+                                                0.45f to Color.Black.copy(alpha = 0.25f),
+                                                0.78f to MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                                                1.0f to MaterialTheme.colorScheme.background
+                                            )
+                                        )
+                                    )
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Metadata row
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (anime.rating.isNotBlank() && anime.rating != "N/A") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(100))
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Star,
+                                                contentDescription = null,
+                                                tint = AppleGold,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = anime.rating,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = listOfNotNull(
+                                            anime.type.takeIf { it.isNotBlank() },
+                                            anime.status.takeIf { it.isNotBlank() },
+                                            anime.broadcastDay.takeIf { it.isNotBlank() && it != "Random" }
+                                        ).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
+                                    )
+                                }
+
+                                Text(
+                                    text = anime.displayTitle,
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+
+                                if (anime.studio.isNotBlank()) {
+                                    Text(
+                                        text = "Studio ${anime.studio}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Primary CTA + Favorite Button
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    primaryEpisode?.let { ep ->
+                                        onEpisodeClick(anime.slug, ep.id)
+                                    }
+                                },
+                                enabled = primaryEpisode != null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp),
+                                shape = RoundedCornerShape(100),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val buttonText = when {
+                                    primaryEpisode == null -> "Belum Ada Episode"
+                                    history != null -> "Lanjut Episode ${primaryEpisode.formattedNumber}"
+                                    else -> "Tonton Episode ${primaryEpisode.formattedNumber}"
+                                }
+                                Text(
+                                    text = buttonText,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Surface(
+                                onClick = { viewModel.toggleFavorite() },
+                                modifier = Modifier.size(50.dp),
+                                shape = CircleShape,
+                                color = if (isFavorite) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isFavorite) {
+                                            Icons.Rounded.Bookmark
+                                        } else {
+                                            Icons.Rounded.BookmarkBorder
+                                        },
+                                        contentDescription = "Favorit",
+                                        tint = if (isFavorite) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Genres
+                    if (anime.genres.isNotEmpty()) {
+                        item {
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                anime.genres.forEach { genre ->
+                                    Surface(
+                                        shape = RoundedCornerShape(100),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                    ) {
+                                        Text(
+                                            text = genre,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Synopsis
+                    if (anime.synopsis.isNotBlank()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .clickable { expandSynopsis = !expandSynopsis }
+                            ) {
+                                Text(
+                                    text = anime.synopsis,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (expandSynopsis) Int.MAX_VALUE else 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (expandSynopsis) "Tutup" else "Selengkapnya",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    // Episodes Header
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Episode (${sortedEpisodes.size})",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Surface(
+                                onClick = { viewModel.toggleSortOrder() },
+                                shape = RoundedCornerShape(100),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwapVert,
+                                        contentDescription = "Urutkan",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (uiState.ascendingOrder) "Terlama" else "Terbaru",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Episode Items
+                    items(sortedEpisodes, key = { it.id }) { ep ->
+                        val isLastWatched = history?.episodeId == ep.id
+                        EpisodeListRow(
+                            episode = ep,
+                            isLastWatched = isLastWatched,
+                            onClick = { onEpisodeClick(anime.slug, ep.id) },
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+
+                    // Related Anime
+                    if (uiState.relatedAnime.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(title = "Terkait / Season Lain")
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(uiState.relatedAnime, key = { "rel_${it.slug}" }) { related ->
+                                        AnimePosterCard(
+                                            anime = related,
+                                            onClick = { onAnimeClick(related.slug) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Recommendations
+                    if (uiState.recommendations.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(title = "Rekomendasi Serupa")
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(uiState.recommendations, key = { "rec_${it.slug}" }) { rec ->
+                                        AnimePosterCard(
+                                            anime = rec,
+                                            onClick = { onAnimeClick(rec.slug) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Translucent Apple-style floating back button
+        IconButton(
+            onClick = onBackClick,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(14.dp)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.52f))
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Kembali",
+                tint = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeListRow(
+    episode: EpisodeSummary,
+    isLastWatched: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isLastWatched) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (isLastWatched) 1.dp else 0.5.dp,
+            color = if (isLastWatched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (episode.thumbnail.isNotBlank()) {
+                    AsyncImage(
+                        model = episode.thumbnail,
+                        contentDescription = episode.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.58f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Episode ${episode.formattedNumber}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isLastWatched) {
+                        Text(
+                            text = "• Terakhir ditonton",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = episode.title.ifBlank { "Episode ${episode.formattedNumber}" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (episode.streams.isNotEmpty()) {
+                    val qualities = episode.streams.map { it.quality }.distinct().joinToString(" / ")
+                    Text(
+                        text = "${episode.streams.size} server • $qualities",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
+                }
+            }
+        }
+    }
+}

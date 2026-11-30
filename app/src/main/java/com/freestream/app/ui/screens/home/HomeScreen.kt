@@ -1,0 +1,408 @@
+package com.freestream.app.ui.screens.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.freestream.app.data.remote.AnimeListItem
+import com.freestream.app.ui.components.AnimePosterCard
+import com.freestream.app.ui.components.ContinueWatchingCard
+import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.SectionHeader
+import com.freestream.app.ui.components.ShimmerBox
+import com.freestream.app.ui.theme.AppleGold
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    viewModel: HomeViewModel,
+    onAnimeClick: (String) -> Unit,
+    onResumeEpisodeClick: (animeSlug: String, episodeId: String) -> Unit,
+    onExploreClick: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
+
+    PullToRefreshBox(
+        isRefreshing = uiState.isLoading && uiState.featuredAnime.isNotEmpty(),
+        onRefresh = { viewModel.loadHomeData() },
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        when {
+            uiState.isLoading && uiState.featuredAnime.isEmpty() -> {
+                HomeLoadingSkeleton()
+            }
+
+            uiState.error != null && uiState.featuredAnime.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ErrorStateCard(
+                        message = uiState.error ?: "Gagal memuat data",
+                        onRetry = { viewModel.loadHomeData() }
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 110.dp),
+                    verticalArrangement = Arrangement.spacedBy(26.dp)
+                ) {
+                    // Apple TV+ style large header
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 20.dp)
+                                .padding(top = 12.dp)
+                        ) {
+                            Text(
+                                text = "Tonton Sekarang",
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "FreeStream • Anime Tanpa Login",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Featured Spotlight Carousel
+                    if (uiState.featuredAnime.isNotEmpty()) {
+                        item {
+                            FeaturedSpotlightPager(
+                                items = uiState.featuredAnime,
+                                onAnimeClick = onAnimeClick
+                            )
+                        }
+                    }
+
+                    // Local Continue Watching
+                    if (watchHistory.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(
+                                    title = "Lanjutkan Menonton",
+                                    subtitle = "Tersimpan lokal di perangkatmu"
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(watchHistory, key = { it.animeSlug }) { history ->
+                                        ContinueWatchingCard(
+                                            item = history,
+                                            onClick = {
+                                                onResumeEpisodeClick(
+                                                    history.animeSlug,
+                                                    history.episodeId
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tayang Hari Ini
+                    if (uiState.todayAnime.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(
+                                    title = "Tayang Hari Ini",
+                                    subtitle = if (uiState.todayDay.isNotBlank()) "Jadwal ${uiState.todayDay}" else null,
+                                    onSeeAllClick = onExploreClick
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(uiState.todayAnime, key = { "today_${it.slug}" }) { anime ->
+                                        AnimePosterCard(
+                                            anime = anime,
+                                            onClick = { onAnimeClick(anime.slug) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Sedang Tayang (Ongoing)
+                    if (uiState.ongoingAnime.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(
+                                    title = "Sedang Tayang",
+                                    subtitle = "Episode terbaru minggu ini",
+                                    onSeeAllClick = onExploreClick
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(uiState.ongoingAnime, key = { "ongoing_${it.slug}" }) { anime ->
+                                        AnimePosterCard(
+                                            anime = anime,
+                                            onClick = { onAnimeClick(anime.slug) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Top Anime
+                    if (uiState.topAnime.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(
+                                    title = "Top Anime",
+                                    subtitle = "Rating tertinggi di Aniverse",
+                                    onSeeAllClick = onExploreClick
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(uiState.topAnime, key = { "top_${it.slug}" }) { anime ->
+                                        AnimePosterCard(
+                                            anime = anime,
+                                            onClick = { onAnimeClick(anime.slug) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedSpotlightPager(
+    items: List<AnimeListItem>,
+    onAnimeClick: (String) -> Unit
+) {
+    val pagerState = rememberPagerState(pageCount = { items.size })
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            pageSpacing = 14.dp
+        ) { page ->
+            val anime = items[page]
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(410.dp)
+                    .clickable { onAnimeClick(anime.slug) },
+                shape = RoundedCornerShape(26.dp),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = anime.poster,
+                        contentDescription = anime.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Apple TV+ bottom cinematic gradient
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.45f to Color.Black.copy(alpha = 0.12f),
+                                        0.78f to Color.Black.copy(alpha = 0.78f),
+                                        1.0f to Color.Black.copy(alpha = 0.94f)
+                                    )
+                                )
+                            )
+                    )
+
+                    // Top Spotlight pill
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .clip(RoundedCornerShape(100))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "UNGGULAN #${page + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (anime.rating.isNotBlank() && anime.rating != "N/A") {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = AppleGold,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = anime.rating,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    // Bottom title & CTA
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = listOfNotNull(
+                                anime.type.takeIf { it.isNotBlank() },
+                                anime.status.takeIf { it.isNotBlank() },
+                                anime.totalEpisodes.takeIf { it.isNotBlank() && it != "N/A" }?.let { "$it Episode" }
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+
+                        Text(
+                            text = anime.displayTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        Button(
+                            onClick = { onAnimeClick(anime.slug) },
+                            shape = RoundedCornerShape(100),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Tonton Sekarang",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Minimalist Apple page indicator dots
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(items.size) { index ->
+                val isSelected = pagerState.currentPage == index
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 3.dp)
+                        .height(6.dp)
+                        .width(if (isSelected) 18.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.onBackground
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeLoadingSkeleton() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        ShimmerBox(modifier = Modifier.width(200.dp).height(34.dp), cornerRadius = 10.dp)
+        ShimmerBox(modifier = Modifier.fillMaxWidth().height(390.dp), cornerRadius = 26.dp)
+        ShimmerBox(modifier = Modifier.width(150.dp).height(24.dp), cornerRadius = 8.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) {
+                ShimmerBox(modifier = Modifier.width(120.dp).height(180.dp), cornerRadius = 16.dp)
+            }
+        }
+    }
+}

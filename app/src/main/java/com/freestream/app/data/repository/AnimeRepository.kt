@@ -1,0 +1,116 @@
+package com.freestream.app.data.repository
+
+import com.freestream.app.data.local.FavoriteAnimeEntity
+import com.freestream.app.data.local.FavoriteDao
+import com.freestream.app.data.local.WatchHistoryDao
+import com.freestream.app.data.local.WatchHistoryEntity
+import com.freestream.app.data.remote.AnimeDetail
+import com.freestream.app.data.remote.AnimeDetailResponse
+import com.freestream.app.data.remote.AnimeListItem
+import com.freestream.app.data.remote.AnimeListResponse
+import com.freestream.app.data.remote.AniverseApiService
+import com.freestream.app.data.remote.EpisodeDetail
+import com.freestream.app.data.remote.ReportStreamRequest
+import com.freestream.app.data.remote.TodayResponse
+import kotlinx.coroutines.flow.Flow
+
+class AnimeRepository(
+    private val api: AniverseApiService,
+    private val favoriteDao: FavoriteDao,
+    private val watchHistoryDao: WatchHistoryDao
+) {
+    suspend fun getTopAnime(limit: Int = 12): List<AnimeListItem> = api.getTopAnime(limit)
+
+    suspend fun getOngoingAnime(): List<AnimeListItem> = api.getOngoingAnime().ongoing
+
+    suspend fun getTodayAnime(): TodayResponse = api.getTodayAnime()
+
+    suspend fun getAnimeList(
+        page: Int = 1,
+        limit: Int = 24,
+        status: String? = null,
+        day: String? = null,
+        genre: String? = null
+    ): AnimeListResponse = api.getAnimeList(page, limit, status, day, genre)
+
+    suspend fun searchAnime(query: String): List<AnimeListItem> = api.searchAnime(query)
+
+    suspend fun getAnimeDetail(slugOrId: String): AnimeDetailResponse = api.getAnimeDetail(slugOrId)
+
+    suspend fun getRecommendations(slugOrId: String, limit: Int = 10): List<AnimeListItem> =
+        api.getRecommendations(slugOrId, limit).data
+
+    suspend fun getEpisodeDetail(id: String): EpisodeDetail = api.getEpisodeDetail(id)
+
+    suspend fun reportBrokenStream(
+        animeSlug: String,
+        episodeNumber: Double,
+        serverName: String,
+        quality: String
+    ) {
+        api.reportBrokenStream(
+            ReportStreamRequest(
+                animeSlug = animeSlug,
+                episodeNumber = episodeNumber,
+                serverName = serverName,
+                quality = quality
+            )
+        )
+    }
+
+    // Local Favorites (no auth required)
+    fun observeFavorites(): Flow<List<FavoriteAnimeEntity>> = favoriteDao.observeFavorites()
+
+    fun observeIsFavorite(slug: String): Flow<Boolean> = favoriteDao.observeIsFavorite(slug)
+
+    suspend fun toggleFavorite(anime: AnimeDetail, isCurrentlyFavorite: Boolean) {
+        if (isCurrentlyFavorite) {
+            favoriteDao.deleteFavorite(anime.slug)
+        } else {
+            favoriteDao.insertFavorite(
+                FavoriteAnimeEntity(
+                    slug = anime.slug,
+                    animeId = anime.id,
+                    title = anime.displayTitle,
+                    poster = anime.poster,
+                    rating = anime.rating,
+                    status = anime.status,
+                    type = anime.type
+                )
+            )
+        }
+    }
+
+    suspend fun removeFavorite(slug: String) = favoriteDao.deleteFavorite(slug)
+
+    // Local Watch History (no auth required)
+    fun observeWatchHistory(): Flow<List<WatchHistoryEntity>> = watchHistoryDao.observeHistory()
+
+    fun observeAnimeHistory(slug: String): Flow<WatchHistoryEntity?> =
+        watchHistoryDao.observeAnimeHistory(slug)
+
+    suspend fun recordWatchHistory(
+        animeSlug: String,
+        animeTitle: String,
+        animePoster: String,
+        episodeId: String,
+        episodeNumber: Double,
+        episodeTitle: String
+    ) {
+        watchHistoryDao.upsertHistory(
+            WatchHistoryEntity(
+                animeSlug = animeSlug,
+                animeTitle = animeTitle,
+                animePoster = animePoster,
+                episodeId = episodeId,
+                episodeNumber = episodeNumber,
+                episodeTitle = episodeTitle,
+                watchedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeHistoryItem(slug: String) = watchHistoryDao.deleteHistoryItem(slug)
+
+    suspend fun clearAllHistory() = watchHistoryDao.clearAllHistory()
+}
