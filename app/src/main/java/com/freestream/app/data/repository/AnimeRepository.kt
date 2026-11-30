@@ -43,17 +43,17 @@ class AnimeRepository(
     suspend fun getEpisodeDetail(id: String): EpisodeDetail = api.getEpisodeDetail(id)
 
     suspend fun reportBrokenStream(
-        animeSlug: String,
-        episodeNumber: Double,
-        serverName: String,
-        quality: String
+        animeId: String,
+        episodeId: String,
+        reason: String = "video_not_playing",
+        description: String
     ) {
         api.reportBrokenStream(
             ReportStreamRequest(
-                animeSlug = animeSlug,
-                episodeNumber = episodeNumber,
-                serverName = serverName,
-                quality = quality
+                animeId = animeId,
+                episodeId = episodeId,
+                reason = reason,
+                description = description
             )
         )
     }

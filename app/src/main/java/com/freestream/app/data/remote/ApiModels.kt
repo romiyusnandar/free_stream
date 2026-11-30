@@ -134,9 +134,8 @@ data class RecommendationsResponse(
 
 @Serializable
 data class ReportStreamRequest(
-    @SerialName("anime_slug") val animeSlug: String,
-    @SerialName("episode_number") val episodeNumber: Double,
-    @SerialName("server_name") val serverName: String,
-    val quality: String,
-    val message: String = "Link stream tidak dapat diputar"
+    @SerialName("anime_id") val animeId: String,
+    @SerialName("episode_id") val episodeId: String,
+    val reason: String = "video_not_playing",
+    val description: String = ""
 )

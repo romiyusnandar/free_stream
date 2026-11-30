@@ -166,18 +166,24 @@ class PlayerViewModel(
         val state = _uiState.value
         val anime = state.anime ?: return
         val ep = state.currentEpisode ?: return
-        val stream = state.selectedStream ?: return
+        val stream = state.selectedStream
+
+        val desc = if (stream != null) {
+            "Server ${stream.serverName} (${stream.quality}) tidak dapat diputar"
+        } else {
+            "Episode ${ep.formattedNumber} tidak dapat diputar"
+        }
 
         viewModelScope.launch {
             runCatching {
                 repository.reportBrokenStream(
-                    animeSlug = anime.slug,
-                    episodeNumber = ep.episodeNumber,
-                    serverName = stream.serverName,
-                    quality = stream.quality
+                    animeId = anime.id,
+                    episodeId = ep.id,
+                    reason = "video_not_playing",
+                    description = desc
                 )
             }.onSuccess {
-                _uiState.update { it.copy(reportMessage = "Laporan link rusak terkirim. Terima kasih!") }
+                _uiState.update { it.copy(reportMessage = "Laporan berhasil dikirim. Terima kasih!") }
             }.onFailure {
                 _uiState.update { it.copy(reportMessage = "Gagal mengirim laporan.") }
             }

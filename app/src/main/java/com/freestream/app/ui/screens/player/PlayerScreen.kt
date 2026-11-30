@@ -502,11 +502,6 @@ fun PlayerScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
-                                    Text(
-                                        text = "Server FILEDON & VIDHIDE diputar langsung di Native Player (tanpa iklan).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         items(currentEp.streams) { stream ->
                                             val isSelected = uiState.selectedStream?.url == stream.url
