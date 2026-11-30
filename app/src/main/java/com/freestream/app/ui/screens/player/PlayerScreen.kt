@@ -92,6 +92,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -109,7 +112,9 @@ import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.IosGroupedSection
 import com.freestream.app.ui.components.IosInsetDivider
+import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
 
@@ -272,12 +277,15 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .background(if (expandedVideoOnly) Color.Black else MaterialTheme.colorScheme.background)
         ) {
-            // Cinema Black Status Bar Header
+            // Status Bar Header matching current theme (prevents dark flash / invisible status icons in Light Mode)
             if (!expandedVideoOnly) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color.Black)
+                        .background(
+                            if (LocalIsDarkTheme.current) Color.Black
+                            else MaterialTheme.colorScheme.background
+                        )
                         .statusBarsPadding()
                 )
             }
@@ -299,6 +307,27 @@ fun PlayerScreen(
                                     .align(Alignment.TopStart)
                                     .padding(12.dp)
                             )
+                        }
+                    }
+                    if (!isInPipMode) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ShimmerBox(modifier = Modifier.width(84.dp).height(24.dp), cornerRadius = 100.dp)
+                                ShimmerBox(modifier = Modifier.width(104.dp).height(24.dp), cornerRadius = 100.dp)
+                            }
+                            ShimmerBox(modifier = Modifier.fillMaxWidth(0.78f).height(24.dp), cornerRadius = 8.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                repeat(4) {
+                                    ShimmerBox(modifier = Modifier.width(78.dp).height(34.dp), cornerRadius = 100.dp)
+                                }
+                            }
+                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 14.dp)
+                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 14.dp)
                         }
                     }
                 }
@@ -1154,6 +1183,7 @@ private fun NativeExoPlayerView(
     onToggleFullscreen: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var isBuffering by remember { mutableStateOf(true) }
     val latestOnProgress by rememberUpdatedState(onProgressUpdate)
     val latestOnEnded by rememberUpdatedState(onVideoEnded)
@@ -1198,7 +1228,19 @@ private fun NativeExoPlayerView(
         }
     }
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, lifecycleOwner) {
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                val dur = exoPlayer.duration
+                val pos = exoPlayer.currentPosition
+                if (dur > 0L && pos >= 0L) {
+                    latestOnProgress(pos, dur)
+                }
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
@@ -1223,6 +1265,7 @@ private fun NativeExoPlayerView(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             val dur = exoPlayer.duration
             val pos = exoPlayer.currentPosition
             if (dur > 0L && pos >= 0L) {

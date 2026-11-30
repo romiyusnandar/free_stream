@@ -445,10 +445,19 @@ fun SettingsScreen(
     }
 }
 
+private fun getCoilDiskCacheDir(context: Context): File? {
+    val diskCache = runCatching { SingletonImageLoader.get(context).diskCache }.getOrNull()
+    return diskCache?.directory?.toFile()
+        ?: File(context.cacheDir, "coil3_disk_cache").takeIf { it.exists() }
+}
+
 private fun computeImageCacheBytes(context: Context): Long {
-    val coilDir = File(context.cacheDir, "image_cache")
-    val targetDir = if (coilDir.exists()) coilDir else context.cacheDir
-    return dirSize(targetDir)
+    val diskCache = runCatching { SingletonImageLoader.get(context).diskCache }.getOrNull()
+    if (diskCache != null) {
+        return diskCache.size.coerceAtLeast(0L)
+    }
+    val dir = getCoilDiskCacheDir(context) ?: return 0L
+    return dirSize(dir)
 }
 
 private fun clearImageCache(context: Context) {
@@ -458,7 +467,7 @@ private fun clearImageCache(context: Context) {
         loader.diskCache?.clear()
     }
     runCatching {
-        File(context.cacheDir, "image_cache").deleteRecursively()
+        getCoilDiskCacheDir(context)?.listFiles()?.forEach { it.deleteRecursively() }
     }
 }
 

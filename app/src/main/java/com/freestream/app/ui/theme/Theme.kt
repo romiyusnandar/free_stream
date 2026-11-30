@@ -87,6 +87,7 @@ fun FreeStreamTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
+            window.decorView.setBackgroundColor(colorScheme.background.toArgb())
             @Suppress("DEPRECATION")
             window.statusBarColor = Color.Transparent.toArgb()
             @Suppress("DEPRECATION")
