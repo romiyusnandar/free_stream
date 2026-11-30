@@ -97,11 +97,12 @@ class ExploreViewModel(private val repository: AnimeRepository) : ViewModel() {
                 else it.copy(isLoadingMore = true, error = null)
             }
             try {
+                val day = _uiState.value.selectedDay
                 val response = repository.getAnimeList(
                     page = nextPage,
                     limit = 24,
-                    status = "Ongoing",
-                    day = _uiState.value.selectedDay
+                    status = if (day != null) "Ongoing" else null,
+                    day = day
                 )
                 _uiState.update { state ->
                     val merged = if (reset) response.data else (state.items + response.data).distinctBy { it.slug }
