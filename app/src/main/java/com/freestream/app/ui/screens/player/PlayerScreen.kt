@@ -18,9 +18,13 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,18 +80,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,6 +130,7 @@ import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
 import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
 
 private const val CHROME_MOBILE_UA =
@@ -384,57 +396,61 @@ fun PlayerScreen(
         }
     }
 
-    // When minimized (and not in system PiP), render YouTube-style floating Mini Player bar
-    if (isMiniPlayer && !isInPipMode) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Keep WebView alive silently in background if currently using WebEmbed (e.g. Mega)
-            if (resolved is ResolvedPlayback.WebEmbed) {
-                Box(modifier = Modifier.size(1.dp)) {
-                    EmbedVideoWebView(
-                        url = resolved.embedUrl,
-                        reloadNonce = reloadNonce,
-                        onProgressChanged = { webLoadProgress = it },
-                        onEnterFullscreen = { _, _ -> },
-                        onExitFullscreen = { }
-                    )
-                }
-            }
+    // Smooth YouTube-style spring progress: 0f = Full Watch Screen, 1f = Floating Mini Player
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val dragThresholdPx = (screenHeightPx * 0.45f).coerceAtLeast(320f)
+    val collapseAnim = remember { Animatable(if (isMiniPlayer) 1f else 0f) }
 
-            InAppMiniPlayerBar(
-                animeTitle = uiState.anime?.displayTitle ?: "Memuat...",
-                episodeLabel = uiState.currentEpisode?.let { "Episode ${it.formattedNumber}" } ?: "",
-                thumbnailUrl = uiState.currentEpisode?.thumbnail?.ifBlank { uiState.anime?.poster.orEmpty() }
-                    ?: uiState.anime?.poster.orEmpty(),
-                exoPlayer = exoPlayer,
-                isPlaying = isExoPlaying,
-                onTogglePlayPause = {
-                    exoPlayer?.let { p ->
-                        if (p.isPlaying) p.pause() else p.play()
-                    }
-                },
-                onExpandClick = onExpandClick,
-                onCloseClick = onCloseClick,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        bottom = if (hasBottomTabBar) 86.dp else 16.dp
-                    )
+    LaunchedEffect(isMiniPlayer, isInPipMode) {
+        val target = if (isMiniPlayer && !isInPipMode) 1f else 0f
+        collapseAnim.animateTo(
+            targetValue = target,
+            animationSpec = spring(
+                dampingRatio = 0.86f,
+                stiffness = Spring.StiffnessMediumLow
             )
-        }
-        return
+        )
     }
 
+    val progress = if (isInPipMode) 0f else collapseAnim.value
+    val isFullyMinimized = progress >= 0.99f && isMiniPlayer && !isInPipMode
     val expandedVideoOnly = isNativeFullscreen || isInPipMode
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(if (expandedVideoOnly) Color.Black else MaterialTheme.colorScheme.background)
-        ) {
+        // Keep WebView alive silently when fully minimized on WebEmbed (e.g. Mega)
+        if (isFullyMinimized && resolved is ResolvedPlayback.WebEmbed) {
+            Box(modifier = Modifier.size(1.dp)) {
+                EmbedVideoWebView(
+                    url = resolved.embedUrl,
+                    reloadNonce = reloadNonce,
+                    onProgressChanged = { webLoadProgress = it },
+                    onEnterFullscreen = { _, _ -> },
+                    onExitFullscreen = { }
+                )
+            }
+        }
+
+        // Full Watch Screen (smoothly translates, scales, rounds corners, and fades while collapsing)
+        if (!isFullyMinimized) {
+            val fullAlpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
+            val fullScale = 1f - (0.07f * progress)
+            val fullTranslationY = progress * screenHeightPx * 0.58f
+            val fullCornerRadius = (24f * progress).dp
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = fullTranslationY
+                        scaleX = fullScale
+                        scaleY = fullScale
+                        alpha = fullAlpha
+                    }
+                    .clip(RoundedCornerShape(topStart = fullCornerRadius, topEnd = fullCornerRadius))
+                    .background(if (expandedVideoOnly) Color.Black else MaterialTheme.colorScheme.background)
+            ) {
             // Status Bar Header matching current theme (prevents dark flash / invisible status icons in Light Mode)
             if (!expandedVideoOnly) {
                 Box(
@@ -516,9 +532,51 @@ fun PlayerScreen(
                     val currentEp = uiState.currentEpisode
                     val anime = uiState.anime
 
-                    // 1. Full-Bleed Cinema Video Player
+                    // 1. Full-Bleed Cinema Video Player (supports YouTube-style swipe-down to minimize!)
+                    val videoDragModifier = if (!expandedVideoOnly) {
+                        Modifier.pointerInput(dragThresholdPx) {
+                            var lastVelocityDelta = 0f
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { _, dragAmount ->
+                                    lastVelocityDelta = dragAmount
+                                    val next = (collapseAnim.value + dragAmount / dragThresholdPx).coerceIn(0f, 1f)
+                                    scope.launch { collapseAnim.snapTo(next) }
+                                },
+                                onDragEnd = {
+                                    val shouldMinimize = collapseAnim.value > 0.22f || lastVelocityDelta > 18f
+                                    if (shouldMinimize) {
+                                        onMinimizeClick()
+                                        scope.launch {
+                                            collapseAnim.animateTo(
+                                                1f,
+                                                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                                            )
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            collapseAnim.animateTo(
+                                                0f,
+                                                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        collapseAnim.animateTo(
+                                            0f,
+                                            spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+
                     Box(
-                        modifier = if (expandedVideoOnly) {
+                        modifier = (if (expandedVideoOnly) {
                             Modifier
                                 .fillMaxSize()
                                 .background(Color.Black)
@@ -527,7 +585,7 @@ fun PlayerScreen(
                                 .fillMaxWidth()
                                 .aspectRatio(16f / 9f)
                                 .background(Color.Black)
-                        },
+                        }).then(videoDragModifier),
                         contentAlignment = Alignment.Center
                     ) {
                         when {
@@ -928,6 +986,63 @@ fun PlayerScreen(
                     }
                 }
             }
+        }
+        }
+
+        // Smoothly animated Floating Mini Player (fades & slides in as progress approaches 1f)
+        if (progress > 0.25f && !isInPipMode) {
+            val miniAlpha = ((progress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+            val miniSlideY = (1f - miniAlpha) * 64f
+            var miniDragOffsetY by remember { mutableFloatStateOf(0f) }
+
+            InAppMiniPlayerBar(
+                animeTitle = uiState.anime?.displayTitle ?: "Memuat...",
+                episodeLabel = uiState.currentEpisode?.let { "Episode ${it.formattedNumber}" } ?: "",
+                thumbnailUrl = uiState.currentEpisode?.thumbnail?.ifBlank { uiState.anime?.poster.orEmpty() }
+                    ?: uiState.anime?.poster.orEmpty(),
+                exoPlayer = if (isFullyMinimized) exoPlayer else null,
+                isPlaying = isExoPlaying,
+                onTogglePlayPause = {
+                    exoPlayer?.let { p ->
+                        if (p.isPlaying) p.pause() else p.play()
+                    }
+                },
+                onExpandClick = onExpandClick,
+                onCloseClick = onCloseClick,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = if (hasBottomTabBar) 86.dp else 16.dp
+                    )
+                    .graphicsLayer {
+                        alpha = miniAlpha
+                        translationY = miniSlideY + miniDragOffsetY
+                    }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { _, dragAmount ->
+                                miniDragOffsetY = (miniDragOffsetY + dragAmount).coerceIn(-120f, 140f)
+                            },
+                            onDragEnd = {
+                                when {
+                                    miniDragOffsetY < -48f -> {
+                                        miniDragOffsetY = 0f
+                                        onExpandClick()
+                                    }
+                                    miniDragOffsetY > 75f -> {
+                                        miniDragOffsetY = 0f
+                                        onCloseClick()
+                                    }
+                                    else -> miniDragOffsetY = 0f
+                                }
+                            },
+                            onDragCancel = { miniDragOffsetY = 0f }
+                        )
+                    }
+            )
         }
 
         // WebView Fullscreen overlay kept ABOVE the live WebView so Compose never destroys WebView on fullscreen
