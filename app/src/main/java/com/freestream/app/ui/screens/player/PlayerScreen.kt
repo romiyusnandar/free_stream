@@ -224,7 +224,67 @@ fun PlayerScreen(
 
     val resolved = uiState.resolvedPlayback
     val nativeVideo = resolved as? ResolvedPlayback.NativeVideo
+    val webEmbed = resolved as? ResolvedPlayback.WebEmbed
     val isNativeVideoActive = nativeVideo != null
+    val isPlaybackActive = resolved != null
+
+    // Hoisted WebView instance (for Mega / WebEmbed) so minimizing/expanding/PiP NEVER stops or reloads playback
+    val hostedWebView: WebView? = remember(webEmbed?.embedUrl, reloadNonce) {
+        if (webEmbed == null) {
+            null
+        } else {
+            createConfiguredWebView(
+                context = context,
+                url = webEmbed.embedUrl,
+                onProgressChanged = { webLoadProgress = it },
+                onEnterFullscreen = { view, callback ->
+                    webCustomView = view
+                    webCustomViewCallback = callback
+                    activity?.let { act ->
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
+                            systemBarsBehavior =
+                                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                            hide(WindowInsetsCompat.Type.systemBars())
+                        }
+                    }
+                },
+                onExitFullscreen = {
+                    webCustomViewCallback?.onCustomViewHidden()
+                    webCustomView = null
+                    webCustomViewCallback = null
+                    activity?.let { act ->
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
+                            show(WindowInsetsCompat.Type.systemBars())
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    DisposableEffect(hostedWebView, lifecycleOwner) {
+        if (hostedWebView == null) {
+            onDispose { }
+        } else {
+            val webLifecycleObserver = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> hostedWebView.onPause()
+                    Lifecycle.Event.ON_START -> hostedWebView.onResume()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(webLifecycleObserver)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(webLifecycleObserver)
+                (hostedWebView.parent as? ViewGroup)?.removeView(hostedWebView)
+                hostedWebView.stopLoading()
+                hostedWebView.loadUrl("about:blank")
+                hostedWebView.destroy()
+            }
+        }
+    }
 
     // Hoisted ExoPlayer instance so minimizing/expanding NEVER reloads or interrupts playback
     var isExoBuffering by remember { mutableStateOf(true) }
@@ -331,8 +391,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(isNativeVideoActive, isPipEnabled) {
-        onPipEligibleChanged(isNativeVideoActive && isPipEnabled)
+    LaunchedEffect(isPlaybackActive, isPipEnabled) {
+        onPipEligibleChanged(isPlaybackActive && isPipEnabled)
     }
 
     DisposableEffect(Unit) {
@@ -419,19 +479,6 @@ fun PlayerScreen(
     val expandedVideoOnly = isNativeFullscreen || isInPipMode
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Keep WebView alive silently when fully minimized on WebEmbed (e.g. Mega)
-        if (isFullyMinimized && resolved is ResolvedPlayback.WebEmbed) {
-            Box(modifier = Modifier.size(1.dp)) {
-                EmbedVideoWebView(
-                    url = resolved.embedUrl,
-                    reloadNonce = reloadNonce,
-                    onProgressChanged = { webLoadProgress = it },
-                    onEnterFullscreen = { _, _ -> },
-                    onExitFullscreen = { }
-                )
-            }
-        }
-
         // Full Watch Screen (smoothly translates, scales, rounds corners, and fades while collapsing)
         if (!isFullyMinimized) {
             val fullAlpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
@@ -618,17 +665,10 @@ fun PlayerScreen(
                                 )
                             }
 
-                            resolved is ResolvedPlayback.WebEmbed -> {
-                                EmbedVideoWebView(
-                                    url = resolved.embedUrl,
-                                    reloadNonce = reloadNonce,
-                                    onProgressChanged = { webLoadProgress = it },
-                                    onEnterFullscreen = { view, callback ->
-                                        webCustomView = view
-                                        webCustomViewCallback = callback
-                                        setSystemFullscreen(true)
-                                    },
-                                    onExitFullscreen = { exitWebFullscreen() }
+                            resolved is ResolvedPlayback.WebEmbed && hostedWebView != null -> {
+                                HostedWebViewContainer(
+                                    webView = hostedWebView,
+                                    modifier = Modifier.fillMaxSize()
                                 )
 
                                 if (webLoadProgress in 1..99 && !isInPipMode) {
@@ -797,7 +837,7 @@ fun PlayerScreen(
                                                 )
                                             }
                                         }
-                                        if (isNativeVideoActive && isPipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        if (isPlaybackActive && isPipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                             item {
                                                 AppleActionPill(
                                                     icon = Icons.Rounded.PictureInPictureAlt,
@@ -1001,6 +1041,7 @@ fun PlayerScreen(
                 thumbnailUrl = uiState.currentEpisode?.thumbnail?.ifBlank { uiState.anime?.poster.orEmpty() }
                     ?: uiState.anime?.poster.orEmpty(),
                 exoPlayer = if (isFullyMinimized) exoPlayer else null,
+                webView = if (isFullyMinimized) hostedWebView else null,
                 isPlaying = isExoPlaying,
                 onTogglePlayPause = {
                     exoPlayer?.let { p ->
@@ -1235,6 +1276,7 @@ private fun InAppMiniPlayerBar(
     episodeLabel: String,
     thumbnailUrl: String,
     exoPlayer: ExoPlayer?,
+    webView: WebView?,
     isPlaying: Boolean,
     onTogglePlayPause: () -> Unit,
     onExpandClick: () -> Unit,
@@ -1256,7 +1298,7 @@ private fun InAppMiniPlayerBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Live mini 16:9 video preview (same ExoPlayer instance!) or poster fallback
+            // Live mini 16:9 video preview (same ExoPlayer OR same hosted WebView!)
             Box(
                 modifier = Modifier
                     .width(104.dp)
@@ -1265,34 +1307,45 @@ private fun InAppMiniPlayerBar(
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                if (exoPlayer != null) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = false
-                                keepScreenOn = true
-                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        update = { view ->
-                            if (view.player != exoPlayer) {
-                                view.player = exoPlayer
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (thumbnailUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = thumbnailUrl,
-                        contentDescription = animeTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                when {
+                    exoPlayer != null -> {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    player = exoPlayer
+                                    useController = false
+                                    keepScreenOn = true
+                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                }
+                            },
+                            update = { view ->
+                                if (view.player != exoPlayer) {
+                                    view.player = exoPlayer
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    webView != null -> {
+                        HostedWebViewContainer(
+                            webView = webView,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    thumbnailUrl.isNotBlank() -> {
+                        AsyncImage(
+                            model = thumbnailUrl,
+                            contentDescription = animeTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
@@ -1624,122 +1677,134 @@ private fun extractBaseDomain(host: String): String {
     return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host.lowercase()
 }
 
-private class AllowedHostHolder(var baseDomain: String)
-
 @SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun EmbedVideoWebView(
+private fun createConfiguredWebView(
+    context: android.content.Context,
     url: String,
-    reloadNonce: Int,
     onProgressChanged: (Int) -> Unit,
     onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onExitFullscreen: () -> Unit
-) {
-    val hostHolder = remember { AllowedHostHolder(extractBaseDomain(Uri.parse(url).host.orEmpty())) }
-    var lastLoadedKey by remember { mutableStateOf("") }
+): WebView {
+    val allowedBase = extractBaseDomain(Uri.parse(url).host.orEmpty())
+    return WebView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        setBackgroundColor(android.graphics.Color.BLACK)
 
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(this, true)
+
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            userAgentString = CHROME_MOBILE_UA
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            allowContentAccess = true
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString().orEmpty()
+                if (reqUrl.isNotBlank() && isBlockedAdRequest(reqUrl)) {
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val reqUrl = request?.url?.toString().orEmpty()
+                if (isBlockedAdRequest(reqUrl)) return true
+
+                val targetHost = request?.url?.host.orEmpty()
+                val targetBase = extractBaseDomain(targetHost)
+
+                if (request?.isForMainFrame == true &&
+                    allowedBase.isNotBlank() &&
+                    targetBase.isNotBlank() &&
+                    targetBase != allowedBase
+                ) {
+                    return true
+                }
+                return false
+            }
+
+            override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                super.onPageFinished(view, finishedUrl)
+                view?.evaluateJavascript(BLOCK_POPUP_JS, null)
+            }
+        }
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                onProgressChanged(newProgress)
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null && callback != null) {
+                    onEnterFullscreen(view, callback)
+                }
+            }
+
+            override fun onHideCustomView() {
+                onExitFullscreen()
+            }
+        }
+
+        val headers = mapOf(
+            "Referer" to "https://${Uri.parse(url).host.orEmpty()}/"
+        )
+        loadUrl(url, headers)
+    }
+}
+
+@Composable
+private fun HostedWebViewContainer(
+    webView: WebView,
+    modifier: Modifier = Modifier
+) {
     AndroidView(
-        factory = { context ->
-            WebView(context).apply {
+        factory = { ctx ->
+            FrameLayout(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                setBackgroundColor(android.graphics.Color.BLACK)
-
-                val cookieManager = CookieManager.getInstance()
-                cookieManager.setAcceptCookie(true)
-                cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    mediaPlaybackRequiresUserGesture = false
-                    loadWithOverviewMode = true
-                    useWideViewPort = true
-                    userAgentString = CHROME_MOBILE_UA
-                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    javaScriptCanOpenWindowsAutomatically = false
-                    setSupportMultipleWindows(false)
-                    allowContentAccess = true
-                }
-
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val reqUrl = request?.url?.toString().orEmpty()
-                        if (reqUrl.isNotBlank() && isBlockedAdRequest(reqUrl)) {
-                            return WebResourceResponse(
-                                "text/plain",
-                                "utf-8",
-                                ByteArrayInputStream(ByteArray(0))
-                            )
-                        }
-                        return super.shouldInterceptRequest(view, request)
-                    }
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        val reqUrl = request?.url?.toString().orEmpty()
-                        if (isBlockedAdRequest(reqUrl)) return true
-
-                        val targetHost = request?.url?.host.orEmpty()
-                        val targetBase = extractBaseDomain(targetHost)
-                        val allowedBase = hostHolder.baseDomain
-
-                        if (request?.isForMainFrame == true &&
-                            allowedBase.isNotBlank() &&
-                            targetBase.isNotBlank() &&
-                            targetBase != allowedBase
-                        ) {
-                            return true
-                        }
-                        return false
-                    }
-
-                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                        super.onPageFinished(view, finishedUrl)
-                        view?.evaluateJavascript(BLOCK_POPUP_JS, null)
-                    }
-                }
-
-                webChromeClient = object : WebChromeClient() {
-                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                        onProgressChanged(newProgress)
-                    }
-
-                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                        if (view != null && callback != null) {
-                            onEnterFullscreen(view, callback)
-                        }
-                    }
-
-                    override fun onHideCustomView() {
-                        onExitFullscreen()
-                    }
-                }
             }
         },
-        update = { webView ->
-            val key = "$url#$reloadNonce"
-            if (lastLoadedKey != key) {
-                lastLoadedKey = key
-                hostHolder.baseDomain = extractBaseDomain(Uri.parse(url).host.orEmpty())
-                val headers = mapOf(
-                    "Referer" to "https://${Uri.parse(url).host.orEmpty()}/"
+        update = { container ->
+            if (webView.parent !== container) {
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                container.removeAllViews()
+                container.addView(
+                    webView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                 )
-                webView.loadUrl(url, headers)
             }
         },
-        onRelease = { webView ->
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.destroy()
+        onRelease = { container ->
+            container.removeAllViews()
         },
-        modifier = Modifier.fillMaxSize()
+        modifier = modifier
     )
 }
