@@ -474,7 +474,7 @@ fun PlayerScreen(
         )
     }
 
-    val progress = if (isInPipMode) 0f else collapseAnim.value
+    val progress = if (isInPipMode) 0f else collapseAnim.value.coerceIn(0f, 1f)
     val isFullyMinimized = progress >= 0.99f && isMiniPlayer && !isInPipMode
     val expandedVideoOnly = isNativeFullscreen || isInPipMode
 
@@ -482,9 +482,9 @@ fun PlayerScreen(
         // Full Watch Screen (smoothly translates, scales, rounds corners, and fades while collapsing)
         if (!isFullyMinimized) {
             val fullAlpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
-            val fullScale = 1f - (0.07f * progress)
-            val fullTranslationY = progress * screenHeightPx * 0.58f
-            val fullCornerRadius = (24f * progress).dp
+            val fullScale = (1f - (0.07f * progress)).coerceIn(0.85f, 1f)
+            val fullTranslationY = (progress * screenHeightPx * 0.58f).coerceAtLeast(0f)
+            val fullCornerRadius = (24f * progress).coerceAtLeast(0f).dp
 
             Column(
                 modifier = Modifier
