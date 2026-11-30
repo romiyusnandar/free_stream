@@ -45,6 +45,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freestream.app.data.local.AppPreferences
@@ -308,8 +309,16 @@ private fun FreeStreamRoot(
     onAutoUpdateToggled: (Boolean) -> Unit
 ) {
     val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val isOnMainTabs = backStackEntry?.destination?.route == "main_tabs"
+
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingExploreGenre by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Persistent YouTube-style in-app player overlay state
+    var activePlayerSlug by rememberSaveable { mutableStateOf<String?>(null) }
+    var activePlayerEpisodeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isMiniPlayer by rememberSaveable { mutableStateOf(false) }
 
     val tabItems = listOf(
         IosTabItem(label = "Beranda", icon = Icons.Rounded.PlayCircle),
@@ -323,7 +332,9 @@ private fun FreeStreamRoot(
     }
 
     fun navigateToPlayer(slug: String, episodeId: String) {
-        navController.navigate("player/${Uri.encode(slug)}/${Uri.encode(episodeId)}")
+        activePlayerSlug = slug
+        activePlayerEpisodeId = episodeId
+        isMiniPlayer = false
     }
 
     fun navigateToGenreInExplore(genre: String) {
@@ -335,135 +346,143 @@ private fun FreeStreamRoot(
     val routeSlideSpec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
     val routeFadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
 
-    NavHost(
-        navController = navController,
-        startDestination = "main_tabs",
-        modifier = Modifier.fillMaxSize(),
-        enterTransition = {
-            slideInHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
-                fadeIn(animationSpec = routeFadeSpec)
-        },
-        exitTransition = {
-            slideOutHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
-                fadeOut(animationSpec = routeFadeSpec)
-        },
-        popEnterTransition = {
-            slideInHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
-                fadeIn(animationSpec = routeFadeSpec)
-        },
-        popExitTransition = {
-            slideOutHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
-                fadeOut(animationSpec = routeFadeSpec)
-        }
-    ) {
-        composable("main_tabs") {
-            val homeVm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repository))
-            val exploreVm: ExploreViewModel = viewModel(factory = ExploreViewModel.Factory(repository))
-            val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
-
-            LaunchedEffect(pendingExploreGenre) {
-                val genre = pendingExploreGenre ?: return@LaunchedEffect
-                exploreVm.onGenreSelected(genre)
-                pendingExploreGenre = null
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = "main_tabs",
+            modifier = Modifier.fillMaxSize(),
+            enterTransition = {
+                slideInHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
+                    fadeIn(animationSpec = routeFadeSpec)
+            },
+            exitTransition = {
+                slideOutHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
+                    fadeOut(animationSpec = routeFadeSpec)
+            },
+            popEnterTransition = {
+                slideInHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
+                    fadeIn(animationSpec = routeFadeSpec)
+            },
+            popExitTransition = {
+                slideOutHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
+                    fadeOut(animationSpec = routeFadeSpec)
             }
+        ) {
+            composable("main_tabs") {
+                val homeVm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repository))
+                val exploreVm: ExploreViewModel = viewModel(factory = ExploreViewModel.Factory(repository))
+                val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                AnimatedContent(
-                    targetState = selectedTab,
-                    transitionSpec = {
-                        val direction = if (targetState > initialState) 1 else -1
-                        val spec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
-                        val fadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
-                        (slideInHorizontally(animationSpec = spec) { fullWidth ->
-                            (fullWidth * 0.14f * direction).toInt()
-                        } + fadeIn(animationSpec = fadeSpec)) togetherWith
-                            (slideOutHorizontally(animationSpec = spec) { fullWidth ->
-                                (-fullWidth * 0.14f * direction).toInt()
-                            } + fadeOut(animationSpec = fadeSpec))
-                    },
-                    label = "mainTabSlideFade"
-                ) { currentTab ->
-                    when (currentTab) {
-                        0 -> HomeScreen(
-                            viewModel = homeVm,
-                            onAnimeClick = ::navigateToDetail,
-                            onResumeEpisodeClick = ::navigateToPlayer,
-                            onExploreClick = { selectedTab = 1 },
-                            onLibraryClick = { selectedTab = 2 }
-                        )
-
-                        1 -> ExploreScreen(
-                            viewModel = exploreVm,
-                            onAnimeClick = ::navigateToDetail
-                        )
-
-                        2 -> LibraryScreen(
-                            viewModel = libraryVm,
-                            onAnimeClick = ::navigateToDetail,
-                            onResumeEpisodeClick = ::navigateToPlayer
-                        )
-
-                        else -> SettingsScreen(
-                            appVersion = appVersion,
-                            isAutoUpdateEnabled = isAutoUpdateEnabled,
-                            updateStatus = updateStatus,
-                            availableUpdate = availableUpdate,
-                            onAutoUpdateToggled = onAutoUpdateToggled,
-                            onCheckUpdateManual = onCheckUpdateManual,
-                            onShowUpdateDialog = onShowUpdateDialog
-                        )
-                    }
+                LaunchedEffect(pendingExploreGenre) {
+                    val genre = pendingExploreGenre ?: return@LaunchedEffect
+                    exploreVm.onGenreSelected(genre)
+                    pendingExploreGenre = null
                 }
 
-                IosGlassTabBar(
-                    items = tabItems,
-                    selectedIndex = selectedTab,
-                    onItemClick = { selectedTab = it },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val direction = if (targetState > initialState) 1 else -1
+                            val spec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
+                            val fadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
+                            (slideInHorizontally(animationSpec = spec) { fullWidth ->
+                                (fullWidth * 0.14f * direction).toInt()
+                            } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                                (slideOutHorizontally(animationSpec = spec) { fullWidth ->
+                                    (-fullWidth * 0.14f * direction).toInt()
+                                } + fadeOut(animationSpec = fadeSpec))
+                        },
+                        label = "mainTabSlideFade"
+                    ) { currentTab ->
+                        when (currentTab) {
+                            0 -> HomeScreen(
+                                viewModel = homeVm,
+                                onAnimeClick = ::navigateToDetail,
+                                onResumeEpisodeClick = ::navigateToPlayer,
+                                onExploreClick = { selectedTab = 1 },
+                                onLibraryClick = { selectedTab = 2 }
+                            )
+
+                            1 -> ExploreScreen(
+                                viewModel = exploreVm,
+                                onAnimeClick = ::navigateToDetail
+                            )
+
+                            2 -> LibraryScreen(
+                                viewModel = libraryVm,
+                                onAnimeClick = ::navigateToDetail,
+                                onResumeEpisodeClick = ::navigateToPlayer
+                            )
+
+                            else -> SettingsScreen(
+                                appVersion = appVersion,
+                                isAutoUpdateEnabled = isAutoUpdateEnabled,
+                                updateStatus = updateStatus,
+                                availableUpdate = availableUpdate,
+                                onAutoUpdateToggled = onAutoUpdateToggled,
+                                onCheckUpdateManual = onCheckUpdateManual,
+                                onShowUpdateDialog = onShowUpdateDialog
+                            )
+                        }
+                    }
+
+                    IosGlassTabBar(
+                        items = tabItems,
+                        selectedIndex = selectedTab,
+                        onItemClick = { selectedTab = it },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                    )
+                }
+            }
+
+            composable(
+                route = "detail/{slug}",
+                arguments = listOf(navArgument("slug") { type = NavType.StringType })
+            ) { entry ->
+                val slug = entry.arguments?.getString("slug").orEmpty()
+                val vm: AnimeDetailViewModel = viewModel(
+                    key = "detail_$slug",
+                    factory = AnimeDetailViewModel.Factory(slug, repository)
+                )
+                AnimeDetailScreen(
+                    viewModel = vm,
+                    onBackClick = { navController.popBackStack() },
+                    onAnimeClick = ::navigateToDetail,
+                    onGenreClick = ::navigateToGenreInExplore,
+                    onEpisodeClick = ::navigateToPlayer
                 )
             }
         }
 
-        composable(
-            route = "detail/{slug}",
-            arguments = listOf(navArgument("slug") { type = NavType.StringType })
-        ) { entry ->
-            val slug = entry.arguments?.getString("slug").orEmpty()
-            val vm: AnimeDetailViewModel = viewModel(
-                key = "detail_$slug",
-                factory = AnimeDetailViewModel.Factory(slug, repository)
-            )
-            AnimeDetailScreen(
-                viewModel = vm,
-                onBackClick = { navController.popBackStack() },
-                onAnimeClick = ::navigateToDetail,
-                onGenreClick = ::navigateToGenreInExplore,
-                onEpisodeClick = ::navigateToPlayer
-            )
-        }
-
-        composable(
-            route = "player/{slug}/{episodeId}",
-            arguments = listOf(
-                navArgument("slug") { type = NavType.StringType },
-                navArgument("episodeId") { type = NavType.StringType }
-            )
-        ) { entry ->
-            val slug = entry.arguments?.getString("slug").orEmpty()
-            val episodeId = entry.arguments?.getString("episodeId").orEmpty()
-            val vm: PlayerViewModel = viewModel(
-                key = "player_${slug}_$episodeId",
-                factory = PlayerViewModel.Factory(slug, episodeId, repository)
-            )
-            PlayerScreen(
-                viewModel = vm,
-                isInPipMode = isInPipMode,
-                onPipEligibleChanged = onPipEligibleChanged,
-                onRequestEnterPip = onRequestEnterPip,
-                onBackClick = { navController.popBackStack() }
-            )
+        // Persistent In-App Player Overlay (Full Watch Screen <-> YouTube-style Mini Player)
+        val playerSlug = activePlayerSlug
+        val playerEpisodeId = activePlayerEpisodeId
+        if (playerSlug != null && playerEpisodeId != null) {
+            androidx.compose.runtime.key(playerSlug, playerEpisodeId) {
+                val playerVm: PlayerViewModel = viewModel(
+                    key = "player_${playerSlug}_$playerEpisodeId",
+                    factory = PlayerViewModel.Factory(playerSlug, playerEpisodeId, repository)
+                )
+                PlayerScreen(
+                    viewModel = playerVm,
+                    isMiniPlayer = isMiniPlayer,
+                    hasBottomTabBar = isOnMainTabs,
+                    isInPipMode = isInPipMode,
+                    onPipEligibleChanged = onPipEligibleChanged,
+                    onRequestEnterPip = onRequestEnterPip,
+                    onMinimizeClick = { isMiniPlayer = true },
+                    onExpandClick = { isMiniPlayer = false },
+                    onCloseClick = {
+                        activePlayerSlug = null
+                        activePlayerEpisodeId = null
+                        isMiniPlayer = false
+                        onPipEligibleChanged(false)
+                    }
+                )
+            }
         }
     }
 

@@ -47,11 +47,14 @@ import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -179,10 +182,14 @@ private const val BLOCK_POPUP_JS = """
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
+    isMiniPlayer: Boolean,
+    hasBottomTabBar: Boolean,
     isInPipMode: Boolean,
     onPipEligibleChanged: (Boolean) -> Unit,
     onRequestEnterPip: () -> Unit,
-    onBackClick: () -> Unit
+    onMinimizeClick: () -> Unit,
+    onExpandClick: () -> Unit,
+    onCloseClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
@@ -190,6 +197,7 @@ fun PlayerScreen(
     val isAutoNextEnabled by AppPreferences.autoNextEnabledState
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var webCustomView by remember { mutableStateOf<View?>(null) }
     var webCustomViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -203,7 +211,113 @@ fun PlayerScreen(
     var webLoadProgress by remember { mutableIntStateOf(0) }
 
     val resolved = uiState.resolvedPlayback
-    val isNativeVideoActive = resolved is ResolvedPlayback.NativeVideo
+    val nativeVideo = resolved as? ResolvedPlayback.NativeVideo
+    val isNativeVideoActive = nativeVideo != null
+
+    // Hoisted ExoPlayer instance so minimizing/expanding NEVER reloads or interrupts playback
+    var isExoBuffering by remember { mutableStateOf(true) }
+    var isExoPlaying by remember { mutableStateOf(true) }
+    val latestAutoNext by rememberUpdatedState(isAutoNextEnabled)
+
+    val exoPlayer: ExoPlayer? = remember(nativeVideo?.videoUrl) {
+        if (nativeVideo == null) {
+            null
+        } else {
+            val dataSourceFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(CHROME_MOBILE_UA)
+                .setAllowCrossProtocolRedirects(true)
+                .apply {
+                    if (!nativeVideo.referer.isNullOrBlank()) {
+                        setDefaultRequestProperties(mapOf("Referer" to nativeVideo.referer))
+                    }
+                }
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                .build()
+                .apply {
+                    setMediaItem(MediaItem.fromUri(nativeVideo.videoUrl))
+                    if (uiState.resumePositionMs > 0L) {
+                        seekTo(uiState.resumePositionMs)
+                    }
+                    setPlaybackSpeed(uiState.playbackSpeed)
+                    playWhenReady = true
+                    prepare()
+                }
+        }
+    }
+
+    LaunchedEffect(uiState.playbackSpeed, exoPlayer) {
+        exoPlayer?.setPlaybackSpeed(uiState.playbackSpeed)
+    }
+
+    LaunchedEffect(exoPlayer) {
+        if (exoPlayer == null) return@LaunchedEffect
+        isExoBuffering = true
+        while (true) {
+            delay(5_000L)
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L && pos >= 0L) {
+                viewModel.savePlaybackProgress(pos, dur)
+            }
+        }
+    }
+
+    DisposableEffect(exoPlayer, lifecycleOwner) {
+        if (exoPlayer == null) {
+            onDispose { }
+        } else {
+            val lifecycleObserver = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) {
+                    val dur = exoPlayer.duration
+                    val pos = exoPlayer.currentPosition
+                    if (dur > 0L && pos >= 0L) {
+                        viewModel.savePlaybackProgress(pos, dur)
+                    }
+                    exoPlayer.pause()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    isExoBuffering = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_ENDED) {
+                        val dur = exoPlayer.duration
+                        if (dur > 0L) {
+                            viewModel.savePlaybackProgress(dur, dur)
+                        }
+                        if (latestAutoNext) {
+                            viewModel.playNextEpisodeIfAvailable()
+                        }
+                    }
+                }
+
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isExoPlaying = playing
+                    if (!playing) {
+                        val dur = exoPlayer.duration
+                        val pos = exoPlayer.currentPosition
+                        if (dur > 0L && pos >= 0L) {
+                            viewModel.savePlaybackProgress(pos, dur)
+                        }
+                    }
+                }
+            }
+            exoPlayer.addListener(listener)
+
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                val dur = exoPlayer.duration
+                val pos = exoPlayer.currentPosition
+                if (dur > 0L && pos >= 0L) {
+                    viewModel.savePlaybackProgress(pos, dur)
+                }
+                exoPlayer.removeListener(listener)
+                exoPlayer.release()
+            }
+        }
+    }
 
     LaunchedEffect(isNativeVideoActive, isPipEnabled) {
         onPipEligibleChanged(isNativeVideoActive && isPipEnabled)
@@ -253,11 +367,12 @@ fun PlayerScreen(
         setSystemFullscreen(fullscreen)
     }
 
-    BackHandler(enabled = webCustomView != null || isNativeFullscreen) {
-        if (webCustomView != null) {
-            exitWebFullscreen()
-        } else if (isNativeFullscreen) {
-            toggleNativeFullscreen(false)
+    // Pressing system Back minimizes the full player into YouTube-style mini-player
+    BackHandler(enabled = !isMiniPlayer && !isInPipMode) {
+        when {
+            webCustomView != null -> exitWebFullscreen()
+            isNativeFullscreen -> toggleNativeFullscreen(false)
+            else -> onMinimizeClick()
         }
     }
 
@@ -267,6 +382,49 @@ fun PlayerScreen(
         } else {
             uiState.allEpisodes.sortedByDescending { it.episodeNumber }
         }
+    }
+
+    // When minimized (and not in system PiP), render YouTube-style floating Mini Player bar
+    if (isMiniPlayer && !isInPipMode) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Keep WebView alive silently in background if currently using WebEmbed (e.g. Mega)
+            if (resolved is ResolvedPlayback.WebEmbed) {
+                Box(modifier = Modifier.size(1.dp)) {
+                    EmbedVideoWebView(
+                        url = resolved.embedUrl,
+                        reloadNonce = reloadNonce,
+                        onProgressChanged = { webLoadProgress = it },
+                        onEnterFullscreen = { _, _ -> },
+                        onExitFullscreen = { }
+                    )
+                }
+            }
+
+            InAppMiniPlayerBar(
+                animeTitle = uiState.anime?.displayTitle ?: "Memuat...",
+                episodeLabel = uiState.currentEpisode?.let { "Episode ${it.formattedNumber}" } ?: "",
+                thumbnailUrl = uiState.currentEpisode?.thumbnail?.ifBlank { uiState.anime?.poster.orEmpty() }
+                    ?: uiState.anime?.poster.orEmpty(),
+                exoPlayer = exoPlayer,
+                isPlaying = isExoPlaying,
+                onTogglePlayPause = {
+                    exoPlayer?.let { p ->
+                        if (p.isPlaying) p.pause() else p.play()
+                    }
+                },
+                onExpandClick = onExpandClick,
+                onCloseClick = onCloseClick,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = if (hasBottomTabBar) 86.dp else 16.dp
+                    )
+            )
+        }
+        return
     }
 
     val expandedVideoOnly = isNativeFullscreen || isInPipMode
@@ -302,7 +460,7 @@ fun PlayerScreen(
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
                         if (!isInPipMode) {
                             FloatingBackPill(
-                                onClick = onBackClick,
+                                onClick = onCloseClick,
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .padding(12.dp)
@@ -339,7 +497,7 @@ fun PlayerScreen(
                             .padding(top = 12.dp)
                     ) {
                         FloatingBackPill(
-                            onClick = onBackClick,
+                            onClick = onCloseClick,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(12.dp)
@@ -392,22 +550,12 @@ fun PlayerScreen(
                                 }
                             }
 
-                            resolved is ResolvedPlayback.NativeVideo -> {
+                            resolved is ResolvedPlayback.NativeVideo && exoPlayer != null -> {
                                 NativeExoPlayerView(
-                                    videoUrl = resolved.videoUrl,
-                                    referer = resolved.referer,
-                                    initialPositionMs = uiState.resumePositionMs,
-                                    playbackSpeed = uiState.playbackSpeed,
+                                    exoPlayer = exoPlayer,
+                                    isBuffering = isExoBuffering,
                                     isFullscreen = isNativeFullscreen,
                                     isInPipMode = isInPipMode,
-                                    onProgressUpdate = { pos, dur ->
-                                        viewModel.savePlaybackProgress(pos, dur)
-                                    },
-                                    onVideoEnded = {
-                                        if (isAutoNextEnabled) {
-                                            viewModel.playNextEpisodeIfAvailable()
-                                        }
-                                    },
                                     onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
                                 )
                             }
@@ -449,7 +597,7 @@ fun PlayerScreen(
 
                         if (!expandedVideoOnly) {
                             FloatingBackPill(
-                                onClick = onBackClick,
+                                onClick = onMinimizeClick,
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .padding(10.dp)
@@ -956,11 +1104,128 @@ private fun FloatingBackPill(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Kembali",
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Perkecil player",
                 tint = Color.White,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun InAppMiniPlayerBar(
+    animeTitle: String,
+    episodeLabel: String,
+    thumbnailUrl: String,
+    exoPlayer: ExoPlayer?,
+    isPlaying: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onExpandClick: () -> Unit,
+    onCloseClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onExpandClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 14.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Live mini 16:9 video preview (same ExoPlayer instance!) or poster fallback
+            Box(
+                modifier = Modifier
+                    .width(104.dp)
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                if (exoPlayer != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = exoPlayer
+                                useController = false
+                                keepScreenOn = true
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { view ->
+                            if (view.player != exoPlayer) {
+                                view.player = exoPlayer
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (thumbnailUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = thumbnailUrl,
+                        contentDescription = animeTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = animeTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (episodeLabel.isNotBlank()) {
+                    Text(
+                        text = episodeLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (exoPlayer != null) {
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onCloseClick,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Tutup player",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -1172,114 +1437,12 @@ private fun ServerSheetRow(
 @OptIn(UnstableApi::class)
 @Composable
 private fun NativeExoPlayerView(
-    videoUrl: String,
-    referer: String?,
-    initialPositionMs: Long,
-    playbackSpeed: Float,
+    exoPlayer: ExoPlayer,
+    isBuffering: Boolean,
     isFullscreen: Boolean,
     isInPipMode: Boolean,
-    onProgressUpdate: (positionMs: Long, durationMs: Long) -> Unit,
-    onVideoEnded: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var isBuffering by remember { mutableStateOf(true) }
-    val latestOnProgress by rememberUpdatedState(onProgressUpdate)
-    val latestOnEnded by rememberUpdatedState(onVideoEnded)
-
-    val exoPlayer = remember(videoUrl) {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(CHROME_MOBILE_UA)
-            .setAllowCrossProtocolRedirects(true)
-            .apply {
-                if (!referer.isNullOrBlank()) {
-                    setDefaultRequestProperties(mapOf("Referer" to referer))
-                }
-            }
-
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                setMediaItem(MediaItem.fromUri(videoUrl))
-                if (initialPositionMs > 0L) {
-                    seekTo(initialPositionMs)
-                }
-                setPlaybackSpeed(playbackSpeed)
-                playWhenReady = true
-                prepare()
-            }
-    }
-
-    LaunchedEffect(playbackSpeed, exoPlayer) {
-        exoPlayer.setPlaybackSpeed(playbackSpeed)
-    }
-
-    // Periodically save playback progress every 5 seconds
-    LaunchedEffect(exoPlayer) {
-        while (true) {
-            delay(5_000L)
-            val dur = exoPlayer.duration
-            val pos = exoPlayer.currentPosition
-            if (dur > 0L && pos >= 0L) {
-                latestOnProgress(pos, dur)
-            }
-        }
-    }
-
-    DisposableEffect(exoPlayer, lifecycleOwner) {
-        val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                val dur = exoPlayer.duration
-                val pos = exoPlayer.currentPosition
-                if (dur > 0L && pos >= 0L) {
-                    latestOnProgress(pos, dur)
-                }
-                exoPlayer.pause()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
-
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_ENDED) {
-                    val dur = exoPlayer.duration
-                    if (dur > 0L) {
-                        latestOnProgress(dur, dur)
-                    }
-                    latestOnEnded()
-                }
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying) {
-                    val dur = exoPlayer.duration
-                    val pos = exoPlayer.currentPosition
-                    if (dur > 0L && pos >= 0L) {
-                        latestOnProgress(pos, dur)
-                    }
-                }
-            }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            val dur = exoPlayer.duration
-            val pos = exoPlayer.currentPosition
-            if (dur > 0L && pos >= 0L) {
-                latestOnProgress(pos, dur)
-            }
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-        }
-    }
-
-    LaunchedEffect(videoUrl) {
-        isBuffering = true
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
