@@ -536,7 +536,7 @@ fun PlayerScreen(
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                     Text(
-                                        text = "Server FILEDON diputar langsung di Native Player (tanpa iklan).",
+                                        text = "Server FILEDON & VIDHIDE diputar langsung di Native Player (tanpa iklan).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -757,8 +757,11 @@ private fun EmbedVideoWebView(
     AndroidView(
         factory = { context ->
             WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
                 setBackgroundColor(android.graphics.Color.BLACK)
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
                 val cookieManager = CookieManager.getInstance()
                 cookieManager.setAcceptCookie(true)
