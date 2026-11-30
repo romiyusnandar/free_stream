@@ -1,6 +1,9 @@
 package com.freestream.app.ui.screens.settings
 
 import android.content.Context
+import android.os.Environment
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -87,7 +90,7 @@ fun SettingsScreen(
     var cacheSizeBytes by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
-        cacheSizeBytes = withContext(Dispatchers.IO) { computeImageCacheBytes(context) }
+        cacheSizeBytes = withContext(Dispatchers.IO) { computeTotalCacheBytes(context) }
     }
 
     val isCheckingUpdate = updateStatus == UpdateManager.STATUS_CHECKING
@@ -241,15 +244,18 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(20.dp))
 
         // Penyimpanan Section
-        IosGroupedSection(header = "Penyimpanan") {
+        IosGroupedSection(
+            header = "Penyimpanan",
+            footer = "Membersihkan cache poster, data sementara WebView/MEGA, dan sisa file APK update. Favorit & riwayat tontonan tetap aman."
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
                         scope.launch {
-                            withContext(Dispatchers.IO) { clearImageCache(context) }
-                            cacheSizeBytes = withContext(Dispatchers.IO) { computeImageCacheBytes(context) }
-                            Toast.makeText(context, "Cache gambar berhasil dibersihkan", Toast.LENGTH_SHORT).show()
+                            withContext(Dispatchers.IO) { clearAllAppCache(context) }
+                            cacheSizeBytes = withContext(Dispatchers.IO) { computeTotalCacheBytes(context) }
+                            Toast.makeText(context, "Cache berhasil dibersihkan", Toast.LENGTH_SHORT).show()
                         }
                     }
                     .padding(horizontal = 16.dp, vertical = 13.dp),
@@ -262,7 +268,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Hapus Cache Gambar",
+                        text = "Hapus Cache",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -451,16 +457,40 @@ private fun getCoilDiskCacheDir(context: Context): File? {
         ?: File(context.cacheDir, "coil3_disk_cache").takeIf { it.exists() }
 }
 
-private fun computeImageCacheBytes(context: Context): Long {
-    val diskCache = runCatching { SingletonImageLoader.get(context).diskCache }.getOrNull()
-    if (diskCache != null) {
-        return diskCache.size.coerceAtLeast(0L)
-    }
-    val dir = getCoilDiskCacheDir(context) ?: return 0L
-    return dirSize(dir)
+private fun getWebViewCleanableDirs(context: Context): List<File> {
+    val dataDir = context.dataDir
+    val webViewDefault = File(dataDir, "app_webview/Default")
+    return listOf(
+        File(context.cacheDir, "WebView"),
+        File(webViewDefault, "Cache"),
+        File(webViewDefault, "Code Cache"),
+        File(webViewDefault, "GPUCache"),
+        File(webViewDefault, "IndexedDB"),
+        File(webViewDefault, "File System"),
+        File(webViewDefault, "Service Worker"),
+        File(webViewDefault, "Local Storage")
+    ).filter { it.exists() }
 }
 
-private fun clearImageCache(context: Context) {
+private fun computeTotalCacheBytes(context: Context): Long {
+    val coilBytes = runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull()
+        ?.coerceAtLeast(0L)
+        ?: getCoilDiskCacheDir(context)?.let { dirSize(it) }
+        ?: 0L
+
+    val webViewBytes = getWebViewCleanableDirs(context).sumOf { dirSize(it) }
+
+    val apkBytes = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        ?.listFiles()
+        ?.filter { it.isFile && it.name.lowercase(Locale.US).endsWith(".apk") }
+        ?.sumOf { it.length() }
+        ?: 0L
+
+    return coilBytes + webViewBytes + apkBytes
+}
+
+private fun clearAllAppCache(context: Context) {
+    // 1. Clear Coil image cache
     runCatching {
         val loader = SingletonImageLoader.get(context)
         loader.memoryCache?.clear()
@@ -469,6 +499,16 @@ private fun clearImageCache(context: Context) {
     runCatching {
         getCoilDiskCacheDir(context)?.listFiles()?.forEach { it.deleteRecursively() }
     }
+
+    // 2. Clear WebView / MEGA temporary video & IndexedDB storage
+    runCatching { WebStorage.getInstance().deleteAllData() }
+    runCatching { CookieManager.getInstance().removeAllCookies(null) }
+    getWebViewCleanableDirs(context).forEach { dir ->
+        runCatching { dir.deleteRecursively() }
+    }
+
+    // 3. Clean up any leftover downloaded update APKs
+    UpdateManager.cleanupOldUpdateApks(context)
 }
 
 private fun dirSize(file: File): Long {

@@ -384,5 +384,25 @@ class UpdateManager(private val context: Context) {
             }
             updateStatusState.value = status
         }
+
+        /**
+         * Deletes previously downloaded update APKs in app-private Downloads folder
+         * when no download or installation is currently pending.
+         */
+        fun cleanupOldUpdateApks(context: Context) {
+            runCatching {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val hasPendingDownload = prefs.getLong(KEY_PENDING_DOWNLOAD_ID, -1L) > 0L
+                val hasPendingInstall = !prefs.getString(KEY_PENDING_APK_URI, null).isNullOrBlank()
+                if (hasPendingDownload || hasPendingInstall) return
+
+                val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.lowercase(Locale.US).endsWith(".apk")) {
+                        file.delete()
+                    }
+                }
+            }
+        }
     }
 }

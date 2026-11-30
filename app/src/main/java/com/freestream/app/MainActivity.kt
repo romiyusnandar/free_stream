@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         isAutoUpdateEnabled = UpdateManager.isAutoUpdateEnabled(this)
         lastAutoUpdateEnabled = isAutoUpdateEnabled
         UpdateManager.syncState(this)
+        UpdateManager.cleanupOldUpdateApks(applicationContext)
 
         enableEdgeToEdge()
         val repository = (application as FreeStreamApp).repository
