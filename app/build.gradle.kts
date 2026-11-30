@@ -14,8 +14,8 @@ android {
         applicationId = "com.freestream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.2.3"
+        versionCode = 18
+        versionName = "1.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://api.aniverse.nl/\"")

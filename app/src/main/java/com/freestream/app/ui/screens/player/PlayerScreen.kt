@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -27,17 +28,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -101,8 +107,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import com.freestream.app.R
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -456,11 +466,9 @@ fun PlayerScreen(
         }
     }
 
-    // Smooth YouTube-style spring progress: 0f = Full Watch Screen, 1f = Floating Mini Player
+    // Smooth YouTube-style single-container morph: 0f = Full Watch Screen, 1f = Floating Mini Player
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    val dragThresholdPx = (screenHeightPx * 0.45f).coerceAtLeast(320f)
     val collapseAnim = remember { Animatable(if (isMiniPlayer) 1f else 0f) }
 
     LaunchedEffect(isMiniPlayer, isInPipMode) {
@@ -468,7 +476,7 @@ fun PlayerScreen(
         collapseAnim.animateTo(
             targetValue = target,
             animationSpec = spring(
-                dampingRatio = 0.86f,
+                dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
             )
         )
@@ -478,243 +486,108 @@ fun PlayerScreen(
     val isFullyMinimized = progress >= 0.99f && isMiniPlayer && !isInPipMode
     val expandedVideoOnly = isNativeFullscreen || isInPipMode
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Full Watch Screen (smoothly translates, scales, rounds corners, and fades while collapsing)
-        if (!isFullyMinimized) {
-            val fullAlpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
-            val fullScale = (1f - (0.07f * progress)).coerceIn(0.85f, 1f)
-            val fullTranslationY = (progress * screenHeightPx * 0.58f).coerceAtLeast(0f)
-            val fullCornerRadius = (24f * progress).coerceAtLeast(0f).dp
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val fullWidth = maxWidth
+        val fullHeight = maxHeight
+        val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+        val navBarBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+
+        val fullVideoHeight = fullWidth * (9f / 16f)
+        val miniBarHeight = 74.dp
+        val miniBarBottomMargin = (if (hasBottomTabBar) 86.dp else 16.dp) + navBarBottom
+        val miniBarTop = (fullHeight - miniBarBottomMargin - miniBarHeight).coerceAtLeast(statusBarTop)
+
+        val miniVideoX = 24.dp // 16dp outer margin + 8dp inner card padding
+        val miniVideoY = miniBarTop + 8.dp
+        val miniVideoW = 104.dp
+        val miniVideoH = 58.dp
+
+        val dragRangePx = with(density) { (miniVideoY - statusBarTop).toPx().coerceAtLeast(320f) }
+
+        var miniDragOffsetY by remember { mutableFloatStateOf(0f) }
+        val currentVideoX = if (expandedVideoOnly) 0.dp else lerp(0.dp, miniVideoX, progress)
+        val currentVideoY = if (expandedVideoOnly) 0.dp else lerp(statusBarTop, miniVideoY, progress)
+        val currentVideoW = if (expandedVideoOnly) fullWidth else lerp(fullWidth, miniVideoW, progress)
+        val currentVideoH = if (expandedVideoOnly) fullHeight else lerp(fullVideoHeight, miniVideoH, progress)
+        val currentVideoCorner = if (expandedVideoOnly) 0.dp else lerp(0.dp, 12.dp, progress)
+
+        // LAYER 1: Full Watch Screen background + details list (fades out cleanly while collapsing)
+        if (!isFullyMinimized && !expandedVideoOnly) {
+            val detailsAlpha = (1f - progress * 1.65f).coerceIn(0f, 1f)
+            val bgAlpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        translationY = fullTranslationY
-                        scaleX = fullScale
-                        scaleY = fullScale
-                        alpha = fullAlpha
-                    }
-                    .clip(RoundedCornerShape(topStart = fullCornerRadius, topEnd = fullCornerRadius))
-                    .background(if (expandedVideoOnly) Color.Black else MaterialTheme.colorScheme.background)
+                    .graphicsLayer { alpha = bgAlpha }
+                    .background(MaterialTheme.colorScheme.background)
             ) {
-            // Status Bar Header matching current theme (prevents dark flash / invisible status icons in Light Mode)
-            if (!expandedVideoOnly) {
+                // Status bar + reserved space for the morphing video above
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(statusBarTop)
                         .background(
                             if (LocalIsDarkTheme.current) Color.Black
                             else MaterialTheme.colorScheme.background
                         )
-                        .statusBarsPadding()
                 )
-            }
+                Spacer(modifier = Modifier.height(fullVideoHeight))
 
-            when {
-                uiState.isLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
-                        if (!isInPipMode) {
-                            FloatingBackPill(
-                                onClick = onCloseClick,
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = detailsAlpha
+                            translationY = progress * 120f
+                        }
+                ) {
+                    when {
+                        uiState.isLoading -> {
+                            Column(
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(12.dp)
-                            )
-                        }
-                    }
-                    if (!isInPipMode) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ShimmerBox(modifier = Modifier.width(84.dp).height(24.dp), cornerRadius = 100.dp)
-                                ShimmerBox(modifier = Modifier.width(104.dp).height(24.dp), cornerRadius = 100.dp)
-                            }
-                            ShimmerBox(modifier = Modifier.fillMaxWidth(0.78f).height(24.dp), cornerRadius = 8.dp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                repeat(4) {
-                                    ShimmerBox(modifier = Modifier.width(78.dp).height(34.dp), cornerRadius = 100.dp)
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ShimmerBox(modifier = Modifier.width(84.dp).height(24.dp), cornerRadius = 100.dp)
+                                    ShimmerBox(modifier = Modifier.width(104.dp).height(24.dp), cornerRadius = 100.dp)
                                 }
+                                ShimmerBox(modifier = Modifier.fillMaxWidth(0.78f).height(24.dp), cornerRadius = 8.dp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    repeat(4) {
+                                        ShimmerBox(modifier = Modifier.width(78.dp).height(34.dp), cornerRadius = 100.dp)
+                                    }
+                                }
+                                ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 14.dp)
+                                ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 14.dp)
                             }
-                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 14.dp)
-                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 14.dp)
                         }
-                    }
-                }
 
-                uiState.error != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 12.dp)
-                    ) {
-                        FloatingBackPill(
-                            onClick = onCloseClick,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp)
-                        )
-                        ErrorStateCard(
-                            message = uiState.error ?: "Gagal memuat player",
-                            onRetry = {
-                                uiState.currentEpisode?.id?.let { viewModel.loadEpisode(it) }
-                            },
-                            modifier = Modifier.align(Alignment.Center)
-                        )
-                    }
-                }
-
-                else -> {
-                    val currentEp = uiState.currentEpisode
-                    val anime = uiState.anime
-
-                    // 1. Full-Bleed Cinema Video Player (supports YouTube-style swipe-down to minimize!)
-                    val videoDragModifier = if (!expandedVideoOnly) {
-                        Modifier.pointerInput(dragThresholdPx) {
-                            var lastVelocityDelta = 0f
-                            detectVerticalDragGestures(
-                                onVerticalDrag = { _, dragAmount ->
-                                    lastVelocityDelta = dragAmount
-                                    val next = (collapseAnim.value + dragAmount / dragThresholdPx).coerceIn(0f, 1f)
-                                    scope.launch { collapseAnim.snapTo(next) }
+                        uiState.error != null -> {
+                            ErrorStateCard(
+                                message = uiState.error ?: "Gagal memuat player",
+                                onRetry = {
+                                    uiState.currentEpisode?.id?.let { viewModel.loadEpisode(it) }
                                 },
-                                onDragEnd = {
-                                    val shouldMinimize = collapseAnim.value > 0.22f || lastVelocityDelta > 18f
-                                    if (shouldMinimize) {
-                                        onMinimizeClick()
-                                        scope.launch {
-                                            collapseAnim.animateTo(
-                                                1f,
-                                                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                            )
-                                        }
-                                    } else {
-                                        scope.launch {
-                                            collapseAnim.animateTo(
-                                                0f,
-                                                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                            )
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    scope.launch {
-                                        collapseAnim.animateTo(
-                                            0f,
-                                            spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                        )
-                                    }
-                                }
+                                modifier = Modifier.align(Alignment.Center)
                             )
                         }
-                    } else {
-                        Modifier
-                    }
 
-                    Box(
-                        modifier = (if (expandedVideoOnly) {
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color.Black)
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .background(Color.Black)
-                        }).then(videoDragModifier),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when {
-                            uiState.isResolvingStream -> {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                    if (!isInPipMode) {
-                                        Text(
-                                            text = "Menyiapkan video...",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.8f)
-                                        )
-                                    }
-                                }
-                            }
-
-                            resolved is ResolvedPlayback.NativeVideo && exoPlayer != null -> {
-                                NativeExoPlayerView(
-                                    exoPlayer = exoPlayer,
-                                    isBuffering = isExoBuffering,
-                                    isFullscreen = isNativeFullscreen,
-                                    isInPipMode = isInPipMode,
-                                    onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
-                                )
-                            }
-
-                            resolved is ResolvedPlayback.WebEmbed && hostedWebView != null -> {
-                                HostedWebViewContainer(
-                                    webView = hostedWebView,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-
-                                if (webLoadProgress in 1..99 && !isInPipMode) {
-                                    LinearProgressIndicator(
-                                        progress = { webLoadProgress / 100f },
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .fillMaxWidth()
-                                            .height(2.5.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        trackColor = Color.Transparent
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                Text(
-                                    text = "Stream tidak tersedia untuk episode ini",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.8f)
-                                )
-                            }
-                        }
-
-                        if (!expandedVideoOnly) {
-                            FloatingBackPill(
-                                onClick = onMinimizeClick,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
-                            )
-                        }
-                    }
-
-                    // 2. Apple TV+ Cinema Details, Action Bar & Thumbnail Episode List
-                    if (!expandedVideoOnly) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 16.dp,
-                                bottom = 36.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(18.dp)
-                        ) {
+                        else -> {
+                            val currentEp = uiState.currentEpisode
+                            val anime = uiState.anime
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 16.dp,
+                                    bottom = 36.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
                             if (uiState.reportMessage != null) {
                                 item {
                                     Surface(
@@ -1029,19 +902,14 @@ fun PlayerScreen(
         }
         }
 
-        // Smoothly animated Floating Mini Player (fades & slides in as progress approaches 1f)
-        if (progress > 0.25f && !isInPipMode) {
-            val miniAlpha = ((progress - 0.25f) / 0.75f).coerceIn(0f, 1f)
-            val miniSlideY = (1f - miniAlpha) * 64f
-            var miniDragOffsetY by remember { mutableFloatStateOf(0f) }
+        // LAYER 2: Floating Mini Player glass shell (fades in smoothly behind/beside the morphing video!)
+        if (progress > 0.35f && !expandedVideoOnly) {
+            val miniAlpha = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
 
-            InAppMiniPlayerBar(
+            InAppMiniPlayerShell(
                 animeTitle = uiState.anime?.displayTitle ?: "Memuat...",
                 episodeLabel = uiState.currentEpisode?.let { "Episode ${it.formattedNumber}" } ?: "",
-                thumbnailUrl = uiState.currentEpisode?.thumbnail?.ifBlank { uiState.anime?.poster.orEmpty() }
-                    ?: uiState.anime?.poster.orEmpty(),
-                exoPlayer = if (isFullyMinimized) exoPlayer else null,
-                webView = if (isFullyMinimized) hostedWebView else null,
+                hasNativeControls = exoPlayer != null,
                 isPlaying = isExoPlaying,
                 onTogglePlayPause = {
                     exoPlayer?.let { p ->
@@ -1051,16 +919,13 @@ fun PlayerScreen(
                 onExpandClick = onExpandClick,
                 onCloseClick = onCloseClick,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        bottom = if (hasBottomTabBar) 86.dp else 16.dp
-                    )
+                    .align(Alignment.TopCenter)
+                    .offset(y = miniBarTop)
+                    .padding(horizontal = 16.dp)
+                    .height(miniBarHeight)
                     .graphicsLayer {
                         alpha = miniAlpha
-                        translationY = miniSlideY + miniDragOffsetY
+                        translationY = miniDragOffsetY
                     }
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
@@ -1069,11 +934,11 @@ fun PlayerScreen(
                             },
                             onDragEnd = {
                                 when {
-                                    miniDragOffsetY < -48f -> {
+                                    miniDragOffsetY < -44f -> {
                                         miniDragOffsetY = 0f
                                         onExpandClick()
                                     }
-                                    miniDragOffsetY > 75f -> {
+                                    miniDragOffsetY > 72f -> {
                                         miniDragOffsetY = 0f
                                         onCloseClick()
                                     }
@@ -1084,6 +949,146 @@ fun PlayerScreen(
                         )
                     }
             )
+        }
+
+        // LAYER 3: SINGLE PERSISTENT MORPHING VIDEO CONTAINER (ZERO surface swap, ZERO black blink!)
+        val videoDragModifier = if (!expandedVideoOnly) {
+            Modifier.pointerInput(dragRangePx, isMiniPlayer) {
+                var lastDelta = 0f
+                detectVerticalDragGestures(
+                    onVerticalDrag = { _, dragAmount ->
+                        lastDelta = dragAmount
+                        val next = (collapseAnim.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
+                        scope.launch { collapseAnim.snapTo(next) }
+                    },
+                    onDragEnd = {
+                        val shouldMinimize = if (isMiniPlayer) {
+                            collapseAnim.value > 0.78f && lastDelta > -16f
+                        } else {
+                            collapseAnim.value > 0.22f || lastDelta > 16f
+                        }
+                        if (shouldMinimize) {
+                            onMinimizeClick()
+                            scope.launch {
+                                collapseAnim.animateTo(
+                                    1f,
+                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
+                        } else {
+                            onExpandClick()
+                            scope.launch {
+                                collapseAnim.animateTo(
+                                    0f,
+                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        val target = if (isMiniPlayer) 1f else 0f
+                        scope.launch {
+                            collapseAnim.animateTo(
+                                target,
+                                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                            )
+                        }
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        Box(
+            modifier = Modifier
+                .zIndex(2f)
+                .offset {
+                    IntOffset(
+                        x = with(density) { currentVideoX.roundToPx() },
+                        y = with(density) { currentVideoY.roundToPx() } +
+                            if (isFullyMinimized) miniDragOffsetY.toInt() else 0
+                    )
+                }
+                .width(currentVideoW)
+                .height(currentVideoH)
+                .clip(RoundedCornerShape(currentVideoCorner))
+                .background(Color.Black)
+                .then(videoDragModifier)
+                .then(
+                    if (isFullyMinimized) Modifier.clickable(onClick = onExpandClick) else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                uiState.isLoading || uiState.isResolvingStream -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(if (progress > 0.5f) 20.dp else 32.dp)
+                        )
+                        if (!isInPipMode && progress < 0.2f) {
+                            Text(
+                                text = "Menyiapkan video...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+
+                resolved is ResolvedPlayback.NativeVideo && exoPlayer != null -> {
+                    NativeExoPlayerView(
+                        exoPlayer = exoPlayer,
+                        isBuffering = isExoBuffering,
+                        isFullscreen = isNativeFullscreen,
+                        showControls = !isInPipMode && progress < 0.15f,
+                        onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
+                    )
+                }
+
+                resolved is ResolvedPlayback.WebEmbed && hostedWebView != null -> {
+                    HostedWebViewContainer(
+                        webView = hostedWebView,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (webLoadProgress in 1..99 && !isInPipMode && progress < 0.2f) {
+                        LinearProgressIndicator(
+                            progress = { webLoadProgress / 100f },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(2.5.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+                }
+
+                else -> {
+                    if (progress < 0.3f) {
+                        Text(
+                            text = "Stream tidak tersedia untuk episode ini",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            }
+
+            if (!expandedVideoOnly && progress < 0.25f) {
+                FloatingBackPill(
+                    onClick = if (uiState.isLoading || uiState.error != null) onCloseClick else onMinimizeClick,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .graphicsLayer { alpha = (1f - progress * 4f).coerceIn(0f, 1f) }
+                )
+            }
         }
 
         // WebView Fullscreen overlay kept ABOVE the live WebView so Compose never destroys WebView on fullscreen
@@ -1269,14 +1274,11 @@ private fun FloatingBackPill(
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
-private fun InAppMiniPlayerBar(
+private fun InAppMiniPlayerShell(
     animeTitle: String,
     episodeLabel: String,
-    thumbnailUrl: String,
-    exoPlayer: ExoPlayer?,
-    webView: WebView?,
+    hasNativeControls: Boolean,
     isPlaying: Boolean,
     onTogglePlayPause: () -> Unit,
     onExpandClick: () -> Unit,
@@ -1293,61 +1295,13 @@ private fun InAppMiniPlayerBar(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Live mini 16:9 video preview (same ExoPlayer OR same hosted WebView!)
-            Box(
-                modifier = Modifier
-                    .width(104.dp)
-                    .height(58.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    exoPlayer != null -> {
-                        AndroidView(
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    player = exoPlayer
-                                    useController = false
-                                    keepScreenOn = true
-                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                }
-                            },
-                            update = { view ->
-                                if (view.player != exoPlayer) {
-                                    view.player = exoPlayer
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    webView != null -> {
-                        HostedWebViewContainer(
-                            webView = webView,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    thumbnailUrl.isNotBlank() -> {
-                        AsyncImage(
-                            model = thumbnailUrl,
-                            contentDescription = animeTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-            }
+            // Reserved slot where the single morphing video container lands seamlessly!
+            Spacer(modifier = Modifier.width(104.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1369,7 +1323,7 @@ private fun InAppMiniPlayerBar(
                 }
             }
 
-            if (exoPlayer != null) {
+            if (hasNativeControls) {
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier.size(36.dp)
@@ -1608,15 +1562,15 @@ private fun NativeExoPlayerView(
     exoPlayer: ExoPlayer,
     isBuffering: Boolean,
     isFullscreen: Boolean,
-    isInPipMode: Boolean,
+    showControls: Boolean,
     onToggleFullscreen: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
                     player = exoPlayer
-                    useController = !isInPipMode
+                    useController = showControls
                     keepScreenOn = true
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     layoutParams = ViewGroup.LayoutParams(
@@ -1629,8 +1583,8 @@ private fun NativeExoPlayerView(
                 if (view.player != exoPlayer) {
                     view.player = exoPlayer
                 }
-                view.useController = !isInPipMode
-                if (isInPipMode) {
+                view.useController = showControls
+                if (!showControls) {
                     view.hideController()
                 }
             },
@@ -1642,11 +1596,11 @@ private fun NativeExoPlayerView(
                 color = Color.White,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(36.dp)
+                    .size(if (showControls) 36.dp else 20.dp)
             )
         }
 
-        if (!isInPipMode) {
+        if (showControls) {
             IconButton(
                 onClick = onToggleFullscreen,
                 modifier = Modifier
