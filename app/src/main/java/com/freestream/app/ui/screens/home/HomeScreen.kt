@@ -61,7 +61,8 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onAnimeClick: (String) -> Unit,
     onResumeEpisodeClick: (animeSlug: String, episodeId: String) -> Unit,
-    onExploreClick: () -> Unit
+    onExploreClick: () -> Unit,
+    onLibraryClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
@@ -103,12 +104,12 @@ fun HomeScreen(
                                 .padding(top = 12.dp)
                         ) {
                             Text(
-                                text = "Tonton Sekarang",
+                                text = "FreeStream",
                                 style = MaterialTheme.typography.displaySmall,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "FreeStream • Anime Tanpa Login",
+                                text = "Nonton anime gratis",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -125,19 +126,21 @@ fun HomeScreen(
                         }
                     }
 
-                    // Local Continue Watching
+                    // Local Continue Watching (max 10 most recent)
                     if (watchHistory.isNotEmpty()) {
                         item {
+                            val recentHistory = watchHistory.take(10)
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 SectionHeader(
                                     title = "Lanjutkan Menonton",
-                                    subtitle = "Tersimpan lokal di perangkatmu"
+                                    subtitle = "Tersimpan lokal di perangkatmu",
+                                    onSeeAllClick = if (watchHistory.size > 10) onLibraryClick else null
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(watchHistory, key = { it.animeSlug }) { history ->
+                                    items(recentHistory, key = { it.animeSlug }) { history ->
                                         ContinueWatchingCard(
                                             item = history,
                                             onClick = {

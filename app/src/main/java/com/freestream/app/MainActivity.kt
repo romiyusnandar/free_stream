@@ -334,7 +334,8 @@ private fun FreeStreamRoot(
                             viewModel = homeVm,
                             onAnimeClick = ::navigateToDetail,
                             onResumeEpisodeClick = ::navigateToPlayer,
-                            onExploreClick = { selectedTab = 1 }
+                            onExploreClick = { selectedTab = 1 },
+                            onLibraryClick = { selectedTab = 2 }
                         )
 
                         1 -> ExploreScreen(
