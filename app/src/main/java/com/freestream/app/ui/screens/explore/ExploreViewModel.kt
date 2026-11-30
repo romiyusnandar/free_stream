@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 
 data class ExploreUiState(
     val query: String = "",
-    val selectedStatus: String? = null,
     val selectedDay: String? = null,
     val items: List<AnimeListItem> = emptyList(),
     val currentPage: Int = 1,
@@ -49,12 +48,8 @@ class ExploreViewModel(private val repository: AnimeRepository) : ViewModel() {
         }
     }
 
-    fun onStatusSelected(status: String?) {
-        _uiState.update { it.copy(selectedStatus = status, query = "") }
-        loadCatalog(reset = true)
-    }
-
     fun onDaySelected(day: String?) {
+        if (_uiState.value.selectedDay == day && _uiState.value.query.isBlank()) return
         _uiState.update { it.copy(selectedDay = day, query = "") }
         loadCatalog(reset = true)
     }
@@ -105,7 +100,7 @@ class ExploreViewModel(private val repository: AnimeRepository) : ViewModel() {
                 val response = repository.getAnimeList(
                     page = nextPage,
                     limit = 24,
-                    status = _uiState.value.selectedStatus,
+                    status = "Ongoing",
                     day = _uiState.value.selectedDay
                 )
                 _uiState.update { state ->

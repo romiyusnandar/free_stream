@@ -508,7 +508,6 @@ fun PlayerScreen(
                                             AppleActionPill(
                                                 icon = Icons.Rounded.Tune,
                                                 label = "Server",
-                                                isHighlighted = true,
                                                 onClick = { showServerSheet = true }
                                             )
                                         }

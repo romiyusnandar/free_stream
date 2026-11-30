@@ -47,14 +47,8 @@ import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.ShimmerBox
 
-private val statusOptions = listOf(
+private val dayFilterOptions = listOf(
     null to "Semua",
-    "Ongoing" to "Ongoing",
-    "Completed" to "Completed"
-)
-
-private val dayOptions = listOf(
-    null to "Semua Hari",
     "Senin" to "Senin",
     "Selasa" to "Selasa",
     "Rabu" to "Rabu",
@@ -154,32 +148,17 @@ fun ExploreScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Filter Chips (only when not searching)
+        // Filter Chips (single active chip, Ongoing anime only)
         if (uiState.query.isBlank()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(statusOptions) { (value, label) ->
-                    val selected = uiState.selectedStatus == value
-                    FilterChip(
-                        selected = selected,
-                        onClick = { viewModel.onStatusSelected(value) },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                        shape = RoundedCornerShape(100),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    )
-                }
-                items(dayOptions.drop(1)) { (value, label) ->
+                items(dayFilterOptions) { (value, label) ->
                     val selected = uiState.selectedDay == value
                     FilterChip(
                         selected = selected,
-                        onClick = {
-                            viewModel.onDaySelected(if (selected) null else value)
-                        },
+                        onClick = { viewModel.onDaySelected(value) },
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(100),
                         colors = FilterChipDefaults.filterChipColors(
