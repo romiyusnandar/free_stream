@@ -19,41 +19,53 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,7 +76,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,8 +96,15 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
+import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.ResolvedPlayback
+import com.freestream.app.data.remote.StreamSource
 import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.IosAlertDialog
+import com.freestream.app.ui.components.IosGroupedSection
+import com.freestream.app.ui.components.IosInsetDivider
+import com.freestream.app.ui.theme.AppleGold
 import java.io.ByteArrayInputStream
 
 private const val CHROME_MOBILE_UA =
@@ -140,12 +162,14 @@ private const val BLOCK_POPUP_JS = """
 })();
 """
 
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
     onBackClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
 
@@ -155,6 +179,10 @@ fun PlayerScreen(
 
     // Fullscreen state for Native ExoPlayer
     var isNativeFullscreen by remember { mutableStateOf(false) }
+
+    // Apple-style bottom sheet & dialogs
+    var showServerSheet by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
 
     var reloadNonce by remember { mutableIntStateOf(0) }
     var webLoadProgress by remember { mutableIntStateOf(0) }
@@ -206,381 +234,455 @@ fun PlayerScreen(
     }
 
     val resolved = uiState.resolvedPlayback
+    val sortedEpisodes = remember(uiState.allEpisodes, uiState.ascendingOrder) {
+        if (uiState.ascendingOrder) {
+            uiState.allEpisodes.sortedBy { it.episodeNumber }
+        } else {
+            uiState.allEpisodes.sortedByDescending { it.episodeNumber }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(if (isNativeFullscreen) Color.Black else MaterialTheme.colorScheme.background)
-                .then(if (isNativeFullscreen) Modifier else Modifier.statusBarsPadding())
         ) {
-        // Minimal Apple-style Top Bar (hidden in native fullscreen)
-        if (!isNativeFullscreen) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = uiState.anime?.displayTitle ?: "Memuat...",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    uiState.currentEpisode?.let { ep ->
-                        val modeLabel = when (resolved) {
-                            is ResolvedPlayback.NativeVideo -> " • Native Player"
-                            is ResolvedPlayback.WebEmbed -> " • Web Player"
-                            null -> ""
-                        }
-                        Text(
-                            text = "Episode ${ep.formattedNumber}$modeLabel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (uiState.selectedStream != null) {
-                    IconButton(
-                        onClick = {
-                            reloadNonce++
-                            viewModel.reloadCurrentStream()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Muat ulang player",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            uiState.selectedStream?.url?.let { url ->
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInBrowser,
-                            contentDescription = "Buka di browser",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { viewModel.reportCurrentStream() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Flag,
-                            contentDescription = "Laporkan link rusak",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        when {
-            uiState.isLoading -> {
+            // Cinema Black Status Bar Header (merges seamlessly with full-bleed player)
+            if (!isNativeFullscreen) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = Color.White)
-                }
+                        .background(Color.Black)
+                        .statusBarsPadding()
+                )
             }
 
-            uiState.error != null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    ErrorStateCard(
-                        message = uiState.error ?: "Gagal memuat player",
-                        onRetry = {
-                            uiState.currentEpisode?.id?.let { viewModel.loadEpisode(it) }
-                        }
-                    )
-                }
-            }
-
-            else -> {
-                val currentEp = uiState.currentEpisode
-
-                // 16:9 Hybrid Video Container (expands seamlessly to fullscreen without recreating ExoPlayer)
-                Box(
-                    modifier = if (isNativeFullscreen) {
-                        Modifier
-                            .fillMaxSize()
-                            .background(Color.Black)
-                    } else {
-                        Modifier
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
-                            .background(Color.Black)
-                    },
-                    contentAlignment = Alignment.Center
-                ) {
-                    when {
-                        uiState.isResolvingStream -> {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                        FloatingBackPill(
+                            onClick = onBackClick,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                        )
+                    }
+                }
+
+                uiState.error != null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 12.dp)
+                    ) {
+                        FloatingBackPill(
+                            onClick = onBackClick,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                        )
+                        ErrorStateCard(
+                            message = uiState.error ?: "Gagal memuat player",
+                            onRetry = {
+                                uiState.currentEpisode?.id?.let { viewModel.loadEpisode(it) }
+                            },
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                }
+
+                else -> {
+                    val currentEp = uiState.currentEpisode
+                    val anime = uiState.anime
+
+                    // 1. Full-Bleed Cinema Video Player (expands seamlessly to fullscreen)
+                    Box(
+                        modifier = if (isNativeFullscreen) {
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .background(Color.Black)
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            uiState.isResolvingStream -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Text(
+                                        text = "Menyiapkan video...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+
+                            resolved is ResolvedPlayback.NativeVideo -> {
+                                NativeExoPlayerView(
+                                    videoUrl = resolved.videoUrl,
+                                    referer = resolved.referer,
+                                    isFullscreen = isNativeFullscreen,
+                                    onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
+                                )
+                            }
+
+                            resolved is ResolvedPlayback.WebEmbed -> {
+                                EmbedVideoWebView(
+                                    url = resolved.embedUrl,
+                                    reloadNonce = reloadNonce,
+                                    onProgressChanged = { webLoadProgress = it },
+                                    onEnterFullscreen = { view, callback ->
+                                        webCustomView = view
+                                        webCustomViewCallback = callback
+                                        setSystemFullscreen(true)
+                                    },
+                                    onExitFullscreen = { exitWebFullscreen() }
+                                )
+
+                                if (webLoadProgress in 1..99) {
+                                    LinearProgressIndicator(
+                                        progress = { webLoadProgress / 100f },
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .fillMaxWidth()
+                                            .height(2.5.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = Color.Transparent
+                                    )
+                                }
+                            }
+
+                            else -> {
                                 Text(
-                                    text = "Menyiapkan video...",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "Stream tidak tersedia untuk episode ini",
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White.copy(alpha = 0.8f)
                                 )
                             }
                         }
 
-                        resolved is ResolvedPlayback.NativeVideo -> {
-                            NativeExoPlayerView(
-                                videoUrl = resolved.videoUrl,
-                                referer = resolved.referer,
-                                isFullscreen = isNativeFullscreen,
-                                onToggleFullscreen = { toggleNativeFullscreen(!isNativeFullscreen) }
-                            )
-                        }
-
-                        resolved is ResolvedPlayback.WebEmbed -> {
-                            EmbedVideoWebView(
-                                url = resolved.embedUrl,
-                                reloadNonce = reloadNonce,
-                                onProgressChanged = { webLoadProgress = it },
-                                onEnterFullscreen = { view, callback ->
-                                    webCustomView = view
-                                    webCustomViewCallback = callback
-                                    setSystemFullscreen(true)
-                                },
-                                onExitFullscreen = { exitWebFullscreen() }
-                            )
-
-                            if (webLoadProgress in 1..99) {
-                                LinearProgressIndicator(
-                                    progress = { webLoadProgress / 100f },
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .height(2.5.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = Color.Transparent
-                                )
-                            }
-                        }
-
-                        else -> {
-                            Text(
-                                text = "Stream tidak tersedia untuk episode ini",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.8f)
+                        // Floating Apple-style translucent Back button on top-left of video
+                        if (!isNativeFullscreen) {
+                            FloatingBackPill(
+                                onClick = onBackClick,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(10.dp)
                             )
                         }
                     }
-                }
 
-                // Controls, Server/Quality Picker, and Episode Switcher (hidden in native fullscreen)
-                if (!isNativeFullscreen) LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    if (uiState.reportMessage != null) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = uiState.reportMessage ?: "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Episode Title + Prev/Next Buttons
-                    if (currentEp != null) {
-                        item {
-                            val currentIdx = uiState.allEpisodes.indexOfFirst { it.id == currentEp.id }
-                            val prevEp = uiState.allEpisodes.getOrNull(currentIdx - 1)
-                            val nextEp = uiState.allEpisodes.getOrNull(currentIdx + 1)
-
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = currentEp.title.ifBlank { "Episode ${currentEp.formattedNumber}" },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
+                    // 2. Apple TV+ Cinema Details, Action Bar & Thumbnail Episode List
+                    if (!isNativeFullscreen) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 16.dp,
+                                bottom = 36.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                        ) {
+                            // Report Feedback Banner
+                            if (uiState.reportMessage != null) {
+                                item {
                                     Surface(
-                                        onClick = { prevEp?.let { viewModel.selectEpisode(it) } },
-                                        enabled = prevEp != null,
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
-                                                contentDescription = null,
-                                                tint = if (prevEp != null) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                            )
-                                            Text(
-                                                text = "Sebelumnya",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (prevEp != null) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        onClick = { nextEp?.let { viewModel.selectEpisode(it) } },
-                                        enabled = nextEp != null,
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (nextEp != null) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surface,
-                                        border = if (nextEp != null) null
-                                        else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Selanjutnya",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (nextEp != null) MaterialTheme.colorScheme.onPrimary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
-                                                contentDescription = null,
-                                                tint = if (nextEp != null) MaterialTheme.colorScheme.onPrimary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                            )
-                                        }
+                                        Text(
+                                            text = uiState.reportMessage ?: "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        )
                                     }
                                 }
                             }
-                        }
 
-                        // Server & Quality Selector
-                        if (currentEp.streams.isNotEmpty()) {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = "Server & Kualitas",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(currentEp.streams) { stream ->
-                                            val isSelected = uiState.selectedStream?.url == stream.url
-                                            FilterChip(
-                                                selected = isSelected,
-                                                onClick = { viewModel.selectStream(stream) },
-                                                label = {
+                            // Episode Header Metadata + Title
+                            if (currentEp != null && anime != null) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "EPISODE ${currentEp.formattedNumber}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+
+                                            uiState.selectedStream?.let { stream ->
+                                                Surface(
+                                                    onClick = { showServerSheet = true },
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                                ) {
                                                     Text(
                                                         text = "${stream.serverName.uppercase()} • ${stream.quality}",
-                                                        style = MaterialTheme.typography.labelMedium
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                     )
-                                                },
-                                                shape = RoundedCornerShape(100),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                                )
+                                                }
+                                            }
+
+                                            if (anime.rating.isNotBlank() && anime.rating != "N/A") {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Star,
+                                                        contentDescription = null,
+                                                        tint = AppleGold,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = anime.rating,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Text(
+                                            text = anime.displayTitle,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+
+                                        if (currentEp.title.isNotBlank()) {
+                                            Text(
+                                                text = currentEp.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
 
-                    // All Episodes Quick Switcher
-                    if (uiState.allEpisodes.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "Daftar Episode (${uiState.allEpisodes.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                        items(uiState.allEpisodes.reversed(), key = { it.id }) { ep ->
-                            val isPlaying = currentEp?.id == ep.id
-                            Surface(
-                                onClick = { viewModel.selectEpisode(ep) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isPlaying) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                border = BorderStroke(
-                                    width = if (isPlaying) 1.dp else 0.5.dp,
-                                    color = if (isPlaying) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outline
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Episode ${ep.formattedNumber}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isPlaying) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = ep.title,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                // Apple-style Horizontal Action Pill Bar
+                                item {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        item {
+                                            AppleActionPill(
+                                                icon = Icons.Rounded.Tune,
+                                                label = "Server",
+                                                isHighlighted = true,
+                                                onClick = { showServerSheet = true }
+                                            )
+                                        }
+                                        item {
+                                            AppleActionPill(
+                                                icon = if (isFavorite) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                label = if (isFavorite) "Tersimpan" else "Favorit",
+                                                isHighlighted = isFavorite,
+                                                onClick = { viewModel.toggleFavorite() }
+                                            )
+                                        }
+                                        item {
+                                            AppleActionPill(
+                                                icon = Icons.Rounded.Refresh,
+                                                label = "Muat Ulang",
+                                                onClick = {
+                                                    reloadNonce++
+                                                    viewModel.reloadCurrentStream()
+                                                }
+                                            )
+                                        }
+                                        item {
+                                            AppleActionPill(
+                                                icon = Icons.Rounded.OpenInBrowser,
+                                                label = "Browser",
+                                                onClick = {
+                                                    uiState.selectedStream?.url?.let { url ->
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        item {
+                                            AppleActionPill(
+                                                icon = Icons.Rounded.Flag,
+                                                label = "Laporkan",
+                                                onClick = { showReportDialog = true }
+                                            )
+                                        }
                                     }
-                                        if (isPlaying) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
-                                                contentDescription = "Sedang diputar",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
+                                }
+
+                                // Prev / Next Episode Navigation Pills
+                                item {
+                                    val currentIdx = uiState.allEpisodes.indexOfFirst { it.id == currentEp.id }
+                                    val prevEp = uiState.allEpisodes.getOrNull(currentIdx - 1)
+                                    val nextEp = uiState.allEpisodes.getOrNull(currentIdx + 1)
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = { prevEp?.let { viewModel.selectEpisode(it) } },
+                                            enabled = prevEp != null,
+                                            modifier = Modifier.weight(1f),
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 11.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
+                                                    contentDescription = null,
+                                                    tint = if (prevEp != null) MaterialTheme.colorScheme.onSurface
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(2.dp))
+                                                Text(
+                                                    text = "Sebelumnya",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (prevEp != null) MaterialTheme.colorScheme.onSurface
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            onClick = { nextEp?.let { viewModel.selectEpisode(it) } },
+                                            enabled = nextEp != null,
+                                            modifier = Modifier.weight(1f),
+                                            shape = CircleShape,
+                                            color = if (nextEp != null) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surface,
+                                            border = if (nextEp != null) null
+                                            else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 11.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (nextEp != null) "Lanjut Ep. ${nextEp.formattedNumber}" else "Terakhir",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (nextEp != null) MaterialTheme.colorScheme.onPrimary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                )
+                                                if (nextEp != null) {
+                                                    Spacer(modifier = Modifier.width(2.dp))
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Grouped Episode List with 16:9 Thumbnails
+                            if (sortedEpisodes.isNotEmpty()) {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Episode (${sortedEpisodes.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        Surface(
+                                            onClick = { viewModel.toggleSortOrder() },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SwapVert,
+                                                    contentDescription = "Urutkan",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = if (uiState.ascendingOrder) "Terlama" else "Terbaru",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    IosGroupedSection {
+                                        sortedEpisodes.forEachIndexed { index, ep ->
+                                            if (index > 0) {
+                                                IosInsetDivider(startPadding = 128.dp)
+                                            }
+                                            val isPlaying = currentEp?.id == ep.id
+                                            CinemaEpisodeRow(
+                                                episode = ep,
+                                                fallbackPoster = anime?.poster.orEmpty(),
+                                                isPlaying = isPlaying,
+                                                onClick = { viewModel.selectEpisode(ep) }
                                             )
                                         }
                                     }
@@ -624,6 +726,295 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+    }
+
+    // Apple-style Server & Quality Bottom Sheet
+    val streams = uiState.currentEpisode?.streams.orEmpty()
+    if (showServerSheet && streams.isNotEmpty()) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showServerSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Pilih Server & Kualitas",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+
+                IosGroupedSection {
+                    streams.forEachIndexed { index, stream ->
+                        if (index > 0) {
+                            IosInsetDivider(startPadding = 16.dp)
+                        }
+                        val isSelected = uiState.selectedStream?.url == stream.url
+                        ServerSheetRow(
+                            stream = stream,
+                            isSelected = isSelected,
+                            onClick = {
+                                showServerSheet = false
+                                viewModel.selectStream(stream)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Report Confirmation Dialog
+    if (showReportDialog) {
+        val epLabel = uiState.currentEpisode?.formattedNumber ?: "-"
+        val serverLabel = uiState.selectedStream?.let { "${it.serverName.uppercase()} (${it.quality})" } ?: "server ini"
+        IosAlertDialog(
+            title = "Laporkan Episode $epLabel?",
+            message = "Kirim laporan bahwa video tidak dapat diputar pada $serverLabel?",
+            confirmText = "Laporkan",
+            dismissText = "Batal",
+            onConfirm = {
+                showReportDialog = false
+                viewModel.reportCurrentStream()
+            },
+            onDismiss = { showReportDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun FloatingBackPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(36.dp),
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.55f),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Kembali",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppleActionPill(
+    icon: ImageVector,
+    label: String,
+    isHighlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (isHighlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 0.5.dp,
+            color = if (isHighlighted) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (isHighlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isHighlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CinemaEpisodeRow(
+    episode: EpisodeSummary,
+    fallbackPoster: String,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val thumbModel = episode.thumbnail.ifBlank { fallbackPoster }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                else Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(102.dp)
+                .height(58.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            if (thumbModel.isNotBlank()) {
+                AsyncImage(
+                    model = thumbModel,
+                    contentDescription = episode.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isPlaying) 0.42f else 0.22f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isPlaying) MaterialTheme.colorScheme.primary
+                            else Color.Black.copy(alpha = 0.55f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Episode ${episode.formattedNumber}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface
+                )
+                if (isPlaying) {
+                    Text(
+                        text = "• Diputar",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = episode.title.ifBlank { "Episode ${episode.formattedNumber}" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (episode.streams.isNotEmpty()) {
+                val qualities = episode.streams.map { it.quality }.distinct().joinToString(" / ")
+                Text(
+                    text = "${episode.streams.size} server • $qualities",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerSheetRow(
+    stream: StreamSource,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stream.serverName.uppercase(),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isSelected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    text = stream.quality,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Dipilih",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

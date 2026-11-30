@@ -11,8 +11,10 @@ import com.freestream.app.data.remote.StreamSource
 import com.freestream.app.data.repository.AnimeRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -25,6 +27,7 @@ data class PlayerUiState(
     val currentEpisode: EpisodeSummary? = null,
     val selectedStream: StreamSource? = null,
     val resolvedPlayback: ResolvedPlayback? = null,
+    val ascendingOrder: Boolean = false,
     val reportMessage: String? = null
 )
 
@@ -36,6 +39,10 @@ class PlayerViewModel(
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    val isFavorite: StateFlow<Boolean> = repository
+        .observeIsFavorite(animeSlug)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private var resolveJob: Job? = null
 
@@ -160,6 +167,18 @@ class PlayerViewModel(
                 episodeTitle = episode.title
             )
         }
+    }
+
+    fun toggleFavorite() {
+        val anime = _uiState.value.anime ?: return
+        val currentlyFav = isFavorite.value
+        viewModelScope.launch {
+            repository.toggleFavorite(anime, currentlyFav)
+        }
+    }
+
+    fun toggleSortOrder() {
+        _uiState.update { it.copy(ascendingOrder = !it.ascendingOrder) }
     }
 
     fun reportCurrentStream() {
