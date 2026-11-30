@@ -2,12 +2,15 @@ package com.freestream.app.ui.screens.player
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,19 +39,22 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +71,93 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.freestream.app.ui.components.ErrorStateCard
+import java.io.ByteArrayInputStream
+
+private const val CHROME_MOBILE_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+private val BLOCKED_AD_HOST_KEYWORDS = listOf(
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "adservice.google",
+    "popads.net",
+    "popcash.net",
+    "propellerads.com",
+    "adsterra",
+    "exoclick",
+    "juicyads",
+    "tsyndicate",
+    "onclickperformance",
+    "acscdn.com",
+    "highperformanceformat",
+    "profitablegate",
+    "profitablecpmrate",
+    "ad-maven",
+    "admaven",
+    "trafficjunky",
+    "hilltopads",
+    "monetag",
+    "clickadu",
+    "galaksion",
+    "bidgear",
+    "mgid.com",
+    "outbrain.com",
+    "taboola.com",
+    "histats.com",
+    "mc.yandex.ru",
+    "yandex.ru/metrika",
+    "googletagmanager.com",
+    "betteradsystem",
+    "topcreativeformat",
+    "effectivegatecpm",
+    "realsrv.com",
+    "exdynsrv.com",
+    "a-ads.com",
+    "adskeeper"
+)
+
+private const val AD_OVERLAY_CLEANER_JS = """
+(function() {
+  try {
+    // Prevent popunder/new-tab ad hijacking on video play clicks
+    window.open = function() { return null; };
+
+    function cleanOverlays() {
+      var nodes = document.querySelectorAll('div, a, section, aside, iframe');
+      var vw = window.innerWidth || 1;
+      var vh = window.innerHeight || 1;
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!el || el.tagName === 'VIDEO') continue;
+        if (el.querySelector && el.querySelector('video, .jwplayer, .plyr, .vjs-tech')) continue;
+
+        var style = window.getComputedStyle(el);
+        var pos = style.position;
+        var z = parseInt(style.zIndex, 10) || 0;
+        var rect = el.getBoundingClientRect();
+
+        // Remove known ad overlays: high z-index full-screen transparent clickjackers or external ad links
+        var isFullCover = rect.width >= vw * 0.7 && rect.height >= vh * 0.7;
+        var isTransparent = parseFloat(style.opacity || '1') < 0.15 || style.backgroundColor === 'rgba(0, 0, 0, 0)' || style.backgroundColor === 'transparent';
+        if ((pos === 'fixed' || pos === 'absolute') && z >= 999 && isFullCover && isTransparent) {
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+        }
+
+        // Hide ad anchor overlays
+        if (el.tagName === 'A' && el.target === '_blank' && (pos === 'fixed' || pos === 'absolute')) {
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+        }
+      }
+    }
+
+    cleanOverlays();
+    setInterval(cleanOverlays, 1200);
+  } catch (e) {}
+})();
+"""
 
 @Composable
 fun PlayerScreen(
@@ -79,6 +170,8 @@ fun PlayerScreen(
 
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var loadProgress by remember { mutableIntStateOf(0) }
 
     fun exitFullscreen() {
         customViewCallback?.onCustomViewHidden()
@@ -103,7 +196,6 @@ fun PlayerScreen(
     }
 
     if (customView != null) {
-        // True Fullscreen Landscape Video View
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -174,6 +266,28 @@ fun PlayerScreen(
                 }
             }
             if (uiState.selectedStream != null) {
+                IconButton(onClick = { reloadNonce++ }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Muat ulang player",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        uiState.selectedStream?.url?.let { url ->
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInBrowser,
+                        contentDescription = "Buka di browser",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = { viewModel.reportCurrentStream() }) {
                     Icon(
                         imageVector = Icons.Rounded.Flag,
@@ -223,6 +337,8 @@ fun PlayerScreen(
                     if (!streamUrl.isNullOrBlank()) {
                         EmbedVideoWebView(
                             url = streamUrl,
+                            reloadNonce = reloadNonce,
+                            onProgressChanged = { loadProgress = it },
                             onEnterFullscreen = { view, callback ->
                                 customView = view
                                 customViewCallback = callback
@@ -241,6 +357,18 @@ fun PlayerScreen(
                             },
                             onExitFullscreen = { exitFullscreen() }
                         )
+
+                        if (loadProgress in 1..99) {
+                            LinearProgressIndicator(
+                                progress = { loadProgress / 100f },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(2.5.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = Color.Transparent
+                            )
+                        }
                     } else {
                         Text(
                             text = "Stream tidak tersedia untuk episode ini",
@@ -362,6 +490,11 @@ fun PlayerScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
+                                    Text(
+                                        text = "Jika satu server lambat atau gagal memuat, coba pindah server lain.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         items(currentEp.streams) { stream ->
                                             val isSelected = uiState.selectedStream?.url == stream.url
@@ -453,44 +586,103 @@ fun PlayerScreen(
     }
 }
 
+private fun isBlockedAdRequest(url: String): Boolean {
+    val lower = url.lowercase()
+    return BLOCKED_AD_HOST_KEYWORDS.any { keyword -> lower.contains(keyword) }
+}
+
+private fun extractBaseDomain(host: String): String {
+    val parts = host.lowercase().split(".")
+    return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host.lowercase()
+}
+
+private class AllowedHostHolder(var baseDomain: String)
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun EmbedVideoWebView(
     url: String,
+    reloadNonce: Int,
+    onProgressChanged: (Int) -> Unit,
     onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onExitFullscreen: () -> Unit
 ) {
-    val allowedHost = remember(url) { Uri.parse(url).host.orEmpty() }
-    var lastLoadedUrl by remember { mutableStateOf("") }
+    val hostHolder = remember { AllowedHostHolder(extractBaseDomain(Uri.parse(url).host.orEmpty())) }
+    var lastLoadedKey by remember { mutableStateOf("") }
 
     AndroidView(
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(this, true)
+
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    databaseEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     loadWithOverviewMode = true
                     useWideViewPort = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    userAgentString = CHROME_MOBILE_UA
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                     javaScriptCanOpenWindowsAutomatically = false
                     setSupportMultipleWindows(false)
+                    allowContentAccess = true
                 }
+
                 webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString().orEmpty()
+                        if (reqUrl.isNotBlank() && isBlockedAdRequest(reqUrl)) {
+                            return WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                ByteArrayInputStream(ByteArray(0))
+                            )
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
+                        val reqUrl = request?.url?.toString().orEmpty()
+                        if (isBlockedAdRequest(reqUrl)) return true
+
                         val targetHost = request?.url?.host.orEmpty()
-                        // Block external ad/popup redirects that leave the embed host
-                        return allowedHost.isNotBlank() &&
-                            targetHost.isNotBlank() &&
-                            !targetHost.endsWith(allowedHost) &&
-                            !allowedHost.endsWith(targetHost)
+                        val targetBase = extractBaseDomain(targetHost)
+                        val allowedBase = hostHolder.baseDomain
+
+                        // Block external popup/ad redirects leaving the embed domain
+                        if (request?.isForMainFrame == true &&
+                            allowedBase.isNotBlank() &&
+                            targetBase.isNotBlank() &&
+                            targetBase != allowedBase
+                        ) {
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                        super.onPageFinished(view, finishedUrl)
+                        view?.evaluateJavascript(AD_OVERLAY_CLEANER_JS, null)
                     }
                 }
+
                 webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        onProgressChanged(newProgress)
+                    }
+
                     override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                         if (view != null && callback != null) {
                             onEnterFullscreen(view, callback)
@@ -504,9 +696,14 @@ private fun EmbedVideoWebView(
             }
         },
         update = { webView ->
-            if (lastLoadedUrl != url) {
-                lastLoadedUrl = url
-                webView.loadUrl(url)
+            val key = "$url#$reloadNonce"
+            if (lastLoadedKey != key) {
+                lastLoadedKey = key
+                hostHolder.baseDomain = extractBaseDomain(Uri.parse(url).host.orEmpty())
+                val headers = mapOf(
+                    "Referer" to "https://${Uri.parse(url).host.orEmpty()}/"
+                )
+                webView.loadUrl(url, headers)
             }
         },
         onRelease = { webView ->

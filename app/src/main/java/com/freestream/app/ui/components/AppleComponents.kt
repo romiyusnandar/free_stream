@@ -115,7 +115,6 @@ fun AnimePosterCard(
     Column(
         modifier = modifier
             .width(width)
-            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -212,7 +211,8 @@ fun AnimePosterCard(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
         )
     }
 }

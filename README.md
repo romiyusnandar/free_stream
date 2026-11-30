@@ -1,28 +1,20 @@
 # FreeStream
 
-Aplikasi Android anime streaming (untuk belajar) dibangun dengan **Kotlin + Jetpack Compose + Material 3** bergaya UI **Apple TV / iOS** (adaptif Light & Dark mengikuti sistem), tanpa autentikasi, terhubung ke backend publik `https://api.aniverse.nl`.
+Aplikasi streaming anime Android yang dirancang dengan tampilan bersih dan modern bergaya Apple di atas Material 3, tanpa perlu login atau membuat akun.
 
 ## Fitur Utama
-- **Tanpa Login:** Fokus langsung menonton anime.
-- **Beranda (Tonton Sekarang):** Hero Spotlight carousel, Lanjutkan Menonton (lokal), Tayang Hari Ini, Sedang Tayang (Ongoing), dan Top Anime.
-- **Jelajah:** Pencarian dengan debounce + filter status (`Ongoing` / `Completed`) dan hari tayang + infinite scroll.
-- **Detail Anime:** Header sinematik ala Apple TV+, sinopsis, daftar episode (bisa diurutkan terbaru/terlama), related anime, dan rekomendasi.
-- **Player:** Custom WebView embed player dengan fullscreen landscape, pemblokir redirect iklan eksternal, switcher server & kualitas (`480p` / `720p`), navigasi episode sebelumnya/selanjutnya, serta tombol laporkan link rusak (`POST /report`).
-- **Pustaka Lokal (Room DB):** Favorit dan Riwayat Tontonan tersimpan langsung di perangkat.
 
-## Build Otomatis via GitHub Actions (Trigger Push Tag)
-Workflow ada di `.github/workflows/android_release.yml` dan **hanya berjalan ketika kamu push tag baru berawalan `v`** (tidak berjalan saat push commit biasa):
+- **Langsung Nonton Tanpa Akun** — Tidak ada halaman login atau registrasi; buka aplikasi dan langsung tonton anime favoritmu.
+- **Beranda Sinematik** — Dilengkapi Hero Spotlight carousel, daftar *Lanjutkan Menonton*, *Tayang Hari Ini*, *Sedang Tayang (Ongoing)*, serta *Top Anime*.
+- **Jelajah & Pencarian Cepat** — Cari judul anime secara instan, atau telusuri katalog dengan filter status (`Ongoing` / `Completed`) dan hari tayang.
+- **Detail Anime Lengkap** — Menampilkan informasi rating, studio, genre, sinopsis, daftar episode (urut terbaru/terlama), anime terkait/season lain, dan rekomendasi serupa.
+- **Video Player Terintegrasi** — Mendukung pemutaran layar penuh (*landscape fullscreen*), pilihan server & kualitas video (`480p` / `720p`), navigasi episode sebelumnya/selanjutnya, pemblokir redirect eksternal, serta fitur laporkan link rusak.
+- **Pustaka Lokal (Favorit & Riwayat)** — Simpan anime favorit dan pantau riwayat tontonan langsung di perangkat tanpa perlu autentikasi.
+- **Tema Adaptif Light & Dark** — Menyesuaikan otomatis dengan tema sistem perangkat dengan tipografi rapi, sudut membulat besar, dan bilah navigasi mengambang.
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+## Teknologi
 
-### Opsional: Signing Release APK (seperti `AdSkip`)
-Jika ingin menghasilkan **Signed Release APK**, tambahkan 4 Repository Secrets di GitHub (**Settings → Secrets and variables → Actions**):
-1. `SIGNING_KEY_STORE_BASE64` — hasil `base64 -w 0 release.jks`
-2. `SIGNING_STORE_PASSWORD`
-3. `SIGNING_KEY_ALIAS`
-4. `SIGNING_KEY_PASSWORD`
-
-Jika secrets belum diset, workflow otomatis melakukan fallback ke `assembleDebug` agar APK tetap bisa diunduh dan langsung diinstal dari halaman GitHub Releases.
+- **Kotlin** & **Jetpack Compose** (Material 3)
+- **Room Database** untuk penyimpanan favorit & riwayat lokal
+- **Retrofit**, **OkHttp**, & **Kotlinx Serialization** untuk konsumsi REST API
+- **Coil 3** untuk pemuatan gambar poster dan thumbnail
