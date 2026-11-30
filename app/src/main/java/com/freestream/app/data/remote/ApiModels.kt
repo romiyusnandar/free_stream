@@ -19,7 +19,7 @@ data class AnimeListItem(
     @SerialName("is_new_episode") val isNewEpisode: Boolean = false
 ) {
     val displayTitle: String
-        get() = titleEnglish.ifBlank { titleJapanese.ifBlank { slug } }
+        get() = titleJapanese.ifBlank { titleEnglish.ifBlank { slug } }
 }
 
 @Serializable
@@ -44,7 +44,7 @@ data class AnimeDetail(
     @SerialName("created_at") val createdAt: String = ""
 ) {
     val displayTitle: String
-        get() = titleEnglish.ifBlank { titleJapanese.ifBlank { slug } }
+        get() = titleJapanese.ifBlank { titleEnglish.ifBlank { slug } }
 }
 
 @Serializable
