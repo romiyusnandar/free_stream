@@ -1,6 +1,7 @@
 package com.freestream.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -11,6 +12,7 @@ import android.util.Log
 import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,11 +36,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -373,6 +378,26 @@ private fun FreeStreamRoot(
                 val homeVm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repository))
                 val exploreVm: ExploreViewModel = viewModel(factory = ExploreViewModel.Factory(repository))
                 val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
+                val context = LocalContext.current
+                var lastBackPressedAt by remember { mutableLongStateOf(0L) }
+
+                BackHandler {
+                    if (selectedTab != 0) {
+                        selectedTab = 0
+                    } else {
+                        val now = System.currentTimeMillis()
+                        if (now - lastBackPressedAt <= 2_000L) {
+                            (context as? Activity)?.finish()
+                        } else {
+                            lastBackPressedAt = now
+                            Toast.makeText(
+                                context,
+                                "Tekan sekali lagi untuk keluar",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
 
                 LaunchedEffect(pendingExploreGenre) {
                     val genre = pendingExploreGenre ?: return@LaunchedEffect
