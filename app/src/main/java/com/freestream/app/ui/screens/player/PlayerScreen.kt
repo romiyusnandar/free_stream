@@ -20,8 +20,10 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -504,7 +506,37 @@ fun PlayerScreen(
 
         val dragRangePx = with(density) { (miniVideoY - statusBarTop).toPx().coerceAtLeast(320f) }
 
-        var miniDragOffsetY by remember { mutableFloatStateOf(0f) }
+        val dismissOffsetAnim = remember { Animatable(0f) }
+        val dismissAlphaAnim = remember { Animatable(1f) }
+        var isDismissing by remember { mutableStateOf(false) }
+
+        fun animateCloseMiniPlayer() {
+            if (isDismissing) return
+            isDismissing = true
+            scope.launch {
+                launch {
+                    dismissOffsetAnim.animateTo(
+                        targetValue = 240f,
+                        animationSpec = tween(durationMillis = 210, easing = FastOutLinearInEasing)
+                    )
+                }
+                dismissAlphaAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 190)
+                )
+                onCloseClick()
+            }
+        }
+
+        val currentDismissOffset = dismissOffsetAnim.value
+        val dragDismissFade = if (currentDismissOffset > 0f) {
+            (1f - (currentDismissOffset / 240f) * 0.75f).coerceIn(0.15f, 1f)
+        } else {
+            1f
+        }
+        val combinedDismissAlpha = (dismissAlphaAnim.value * dragDismissFade).coerceIn(0f, 1f)
+        val combinedDismissScale = (1f - (1f - combinedDismissAlpha) * 0.06f).coerceIn(0.92f, 1f)
+
         val currentVideoX = if (expandedVideoOnly) 0.dp else lerp(0.dp, miniVideoX, progress)
         val currentVideoY = if (expandedVideoOnly) 0.dp else lerp(statusBarTop, miniVideoY, progress)
         val currentVideoW = if (expandedVideoOnly) fullWidth else lerp(fullWidth, miniVideoW, progress)
@@ -904,7 +936,7 @@ fun PlayerScreen(
 
         // LAYER 2: Floating Mini Player glass shell (fades in smoothly behind/beside the morphing video!)
         if (progress > 0.35f && !expandedVideoOnly) {
-            val miniAlpha = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val miniAlpha = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f) * combinedDismissAlpha
 
             InAppMiniPlayerShell(
                 animeTitle = uiState.anime?.displayTitle ?: "Memuat...",
@@ -916,8 +948,10 @@ fun PlayerScreen(
                         if (p.isPlaying) p.pause() else p.play()
                     }
                 },
-                onExpandClick = onExpandClick,
-                onCloseClick = onCloseClick,
+                onExpandClick = {
+                    if (!isDismissing) onExpandClick()
+                },
+                onCloseClick = { animateCloseMiniPlayer() },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = miniBarTop)
@@ -925,27 +959,52 @@ fun PlayerScreen(
                     .height(miniBarHeight)
                     .graphicsLayer {
                         alpha = miniAlpha
-                        translationY = miniDragOffsetY
+                        translationY = currentDismissOffset
+                        scaleX = combinedDismissScale
+                        scaleY = combinedDismissScale
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(isDismissing) {
+                        if (isDismissing) return@pointerInput
+                        var lastDelta = 0f
                         detectVerticalDragGestures(
                             onVerticalDrag = { _, dragAmount ->
-                                miniDragOffsetY = (miniDragOffsetY + dragAmount).coerceIn(-120f, 140f)
+                                lastDelta = dragAmount
+                                val next = (dismissOffsetAnim.value + dragAmount).coerceIn(-120f, 220f)
+                                scope.launch { dismissOffsetAnim.snapTo(next) }
                             },
                             onDragEnd = {
                                 when {
-                                    miniDragOffsetY < -44f -> {
-                                        miniDragOffsetY = 0f
+                                    dismissOffsetAnim.value < -44f || lastDelta < -18f -> {
+                                        scope.launch { dismissOffsetAnim.snapTo(0f) }
                                         onExpandClick()
                                     }
-                                    miniDragOffsetY > 72f -> {
-                                        miniDragOffsetY = 0f
-                                        onCloseClick()
+                                    dismissOffsetAnim.value > 68f || lastDelta > 14f -> {
+                                        animateCloseMiniPlayer()
                                     }
-                                    else -> miniDragOffsetY = 0f
+                                    else -> {
+                                        scope.launch {
+                                            dismissOffsetAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.8f,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        }
+                                    }
                                 }
                             },
-                            onDragCancel = { miniDragOffsetY = 0f }
+                            onDragCancel = {
+                                scope.launch {
+                                    dismissOffsetAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.8f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
                         )
                     }
             )
@@ -953,15 +1012,35 @@ fun PlayerScreen(
 
         // LAYER 3: SINGLE PERSISTENT MORPHING VIDEO CONTAINER (ZERO surface swap, ZERO black blink!)
         val videoDragModifier = if (!expandedVideoOnly) {
-            Modifier.pointerInput(dragRangePx, isMiniPlayer) {
+            Modifier.pointerInput(dragRangePx, isMiniPlayer, isDismissing) {
+                if (isDismissing) return@pointerInput
                 var lastDelta = 0f
                 detectVerticalDragGestures(
                     onVerticalDrag = { _, dragAmount ->
                         lastDelta = dragAmount
-                        val next = (collapseAnim.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
-                        scope.launch { collapseAnim.snapTo(next) }
+                        if (isMiniPlayer && collapseAnim.value >= 0.99f && (dragAmount > 0f || dismissOffsetAnim.value > 0f)) {
+                            val nextDismiss = (dismissOffsetAnim.value + dragAmount).coerceIn(0f, 220f)
+                            scope.launch { dismissOffsetAnim.snapTo(nextDismiss) }
+                        } else {
+                            val next = (collapseAnim.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
+                            scope.launch { collapseAnim.snapTo(next) }
+                        }
                     },
                     onDragEnd = {
+                        if (isMiniPlayer && dismissOffsetAnim.value > 0f) {
+                            if (dismissOffsetAnim.value > 68f || lastDelta > 14f) {
+                                animateCloseMiniPlayer()
+                            } else {
+                                scope.launch {
+                                    dismissOffsetAnim.animateTo(
+                                        0f,
+                                        spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+                                    )
+                                }
+                            }
+                            return@detectVerticalDragGestures
+                        }
+
                         val shouldMinimize = if (isMiniPlayer) {
                             collapseAnim.value > 0.78f && lastDelta > -16f
                         } else {
@@ -986,12 +1065,21 @@ fun PlayerScreen(
                         }
                     },
                     onDragCancel = {
-                        val target = if (isMiniPlayer) 1f else 0f
-                        scope.launch {
-                            collapseAnim.animateTo(
-                                target,
-                                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                            )
+                        if (dismissOffsetAnim.value > 0f) {
+                            scope.launch {
+                                dismissOffsetAnim.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
+                        } else {
+                            val target = if (isMiniPlayer) 1f else 0f
+                            scope.launch {
+                                collapseAnim.animateTo(
+                                    target,
+                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
                         }
                     }
                 )
@@ -1006,9 +1094,16 @@ fun PlayerScreen(
                 .offset {
                     IntOffset(
                         x = with(density) { currentVideoX.roundToPx() },
-                        y = with(density) { currentVideoY.roundToPx() } +
-                            if (isFullyMinimized) miniDragOffsetY.toInt() else 0
+                        y = with(density) { currentVideoY.roundToPx() }
                     )
+                }
+                .graphicsLayer {
+                    if (isFullyMinimized || isDismissing) {
+                        translationY = currentDismissOffset
+                        alpha = combinedDismissAlpha
+                        scaleX = combinedDismissScale
+                        scaleY = combinedDismissScale
+                    }
                 }
                 .width(currentVideoW)
                 .height(currentVideoH)
@@ -1016,7 +1111,7 @@ fun PlayerScreen(
                 .background(Color.Black)
                 .then(videoDragModifier)
                 .then(
-                    if (isFullyMinimized) Modifier.clickable(onClick = onExpandClick) else Modifier
+                    if (isFullyMinimized && !isDismissing) Modifier.clickable(onClick = onExpandClick) else Modifier
                 ),
             contentAlignment = Alignment.Center
         ) {
