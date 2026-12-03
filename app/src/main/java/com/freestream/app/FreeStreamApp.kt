@@ -18,7 +18,8 @@ class FreeStreamApp : Application() {
         repository = AnimeRepository(
             api = NetworkModule.apiService,
             favoriteDao = database.favoriteDao(),
-            watchHistoryDao = database.watchHistoryDao()
+            watchHistoryDao = database.watchHistoryDao(),
+            downloadDao = database.downloadDao()
         )
     }
 }

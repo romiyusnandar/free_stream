@@ -53,3 +53,39 @@ interface WatchHistoryDao {
     @Query("DELETE FROM watch_history")
     suspend fun clearAllHistory()
 }
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloaded_episodes ORDER BY downloadedAt DESC")
+    fun observeAllDownloads(): Flow<List<DownloadedEpisodeEntity>>
+
+    @Query("SELECT * FROM downloaded_episodes WHERE animeSlug = :slug ORDER BY episodeNumber ASC")
+    fun observeAnimeDownloads(slug: String): Flow<List<DownloadedEpisodeEntity>>
+
+    @Query("SELECT * FROM downloaded_episodes WHERE episodeId = :episodeId LIMIT 1")
+    suspend fun getDownload(episodeId: String): DownloadedEpisodeEntity?
+
+    @Query("SELECT * FROM downloaded_episodes WHERE status = 'DOWNLOADING'")
+    suspend fun getActiveDownloads(): List<DownloadedEpisodeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownload(download: DownloadedEpisodeEntity)
+
+    @Query(
+        "UPDATE downloaded_episodes SET status = :status, downloadedBytes = :downloadedBytes, " +
+            "totalBytes = :totalBytes, fileUri = :fileUri WHERE episodeId = :episodeId"
+    )
+    suspend fun updateDownloadState(
+        episodeId: String,
+        status: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        fileUri: String
+    )
+
+    @Query("DELETE FROM downloaded_episodes WHERE episodeId = :episodeId")
+    suspend fun deleteDownload(episodeId: String)
+
+    @Query("DELETE FROM downloaded_episodes")
+    suspend fun clearAllDownloads()
+}

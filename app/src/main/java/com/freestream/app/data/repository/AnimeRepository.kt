@@ -1,5 +1,7 @@
 package com.freestream.app.data.repository
 
+import com.freestream.app.data.local.DownloadDao
+import com.freestream.app.data.local.DownloadedEpisodeEntity
 import com.freestream.app.data.local.FavoriteAnimeEntity
 import com.freestream.app.data.local.FavoriteDao
 import com.freestream.app.data.local.WatchHistoryDao
@@ -17,7 +19,8 @@ import kotlinx.coroutines.flow.Flow
 class AnimeRepository(
     private val api: AniverseApiService,
     private val favoriteDao: FavoriteDao,
-    private val watchHistoryDao: WatchHistoryDao
+    private val watchHistoryDao: WatchHistoryDao,
+    val downloadDao: DownloadDao
 ) {
     suspend fun getTopAnime(limit: Int = 12): List<AnimeListItem> = api.getTopAnime(limit)
 
@@ -145,4 +148,13 @@ class AnimeRepository(
     suspend fun removeHistoryItem(slug: String) = watchHistoryDao.deleteHistoryItem(slug)
 
     suspend fun clearAllHistory() = watchHistoryDao.clearAllHistory()
+
+    // Local Downloads
+    fun observeAllDownloads(): Flow<List<DownloadedEpisodeEntity>> = downloadDao.observeAllDownloads()
+
+    fun observeAnimeDownloads(slug: String): Flow<List<DownloadedEpisodeEntity>> =
+        downloadDao.observeAnimeDownloads(slug)
+
+    suspend fun getDownload(episodeId: String): DownloadedEpisodeEntity? =
+        downloadDao.getDownload(episodeId)
 }

@@ -1,5 +1,6 @@
 package com.freestream.app.ui.screens.detail
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,17 +30,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,19 +62,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.freestream.app.data.download.EpisodeDownloadManager
+import com.freestream.app.data.local.DownloadedEpisodeEntity
 import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.SectionHeader
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AnimeDetailScreen(
     viewModel: AnimeDetailViewModel,
@@ -69,10 +88,28 @@ fun AnimeDetailScreen(
     onGenreClick: (String) -> Unit,
     onEpisodeClick: (animeSlug: String, episodeId: String) -> Unit
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val history by viewModel.watchHistory.collectAsStateWithLifecycle()
+    val downloadsByEpisodeId by viewModel.downloadsByEpisodeId.collectAsStateWithLifecycle()
+    val isQueueingDownload by viewModel.isQueueingDownload.collectAsStateWithLifecycle()
+
     var expandSynopsis by remember { mutableStateOf(false) }
+    var showBatchSheet by remember { mutableStateOf(false) }
+    var qualityPickerEpisode by remember { mutableStateOf<EpisodeSummary?>(null) }
+    var deleteDownloadTarget by remember { mutableStateOf<DownloadedEpisodeEntity?>(null) }
+
+    val hasActiveDownloads = downloadsByEpisodeId.values.any {
+        it.status == EpisodeDownloadManager.STATUS_DOWNLOADING
+    }
+    LaunchedEffect(hasActiveDownloads) {
+        viewModel.syncDownloads(context)
+        while (hasActiveDownloads) {
+            delay(1_500L)
+            viewModel.syncDownloads(context)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -360,28 +397,59 @@ fun AnimeDetailScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
-                            Surface(
-                                onClick = { viewModel.toggleSortOrder() },
-                                shape = RoundedCornerShape(100),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                if (sortedEpisodes.isNotEmpty()) {
+                                    Surface(
+                                        onClick = { showBatchSheet = true },
+                                        shape = RoundedCornerShape(100),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DownloadForOffline,
+                                                contentDescription = "Download Batch",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Batch",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    onClick = { viewModel.toggleSortOrder() },
+                                    shape = RoundedCornerShape(100),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapVert,
-                                        contentDescription = "Urutkan",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (uiState.ascendingOrder) "Terlama" else "Terbaru",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapVert,
+                                            contentDescription = "Urutkan",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (uiState.ascendingOrder) "Terlama" else "Terbaru",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -390,10 +458,43 @@ fun AnimeDetailScreen(
                     // Episode Items
                     items(sortedEpisodes, key = { it.id }) { ep ->
                         val isLastWatched = history?.episodeId == ep.id
+                        val downloadState = downloadsByEpisodeId[ep.id]
                         EpisodeListRow(
                             episode = ep,
                             isLastWatched = isLastWatched,
+                            downloadState = downloadState,
                             onClick = { onEpisodeClick(anime.slug, ep.id) },
+                            onDownloadClick = {
+                                when (downloadState?.status) {
+                                    EpisodeDownloadManager.STATUS_COMPLETED -> {
+                                        deleteDownloadTarget = downloadState
+                                    }
+                                    EpisodeDownloadManager.STATUS_DOWNLOADING -> {
+                                        Toast.makeText(
+                                            context,
+                                            "Episode ${ep.formattedNumber} sedang diunduh",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    else -> {
+                                        val filedonQualities = ep.streams
+                                            .filter { it.url.lowercase().contains("filedon.") }
+                                            .map { it.quality }
+                                            .distinct()
+                                        if (filedonQualities.size > 1) {
+                                            qualityPickerEpisode = ep
+                                        } else {
+                                            viewModel.downloadEpisode(
+                                                context = context,
+                                                episode = ep,
+                                                preferredQuality = filedonQualities.firstOrNull()
+                                            ) { msg ->
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )
                     }
@@ -459,13 +560,295 @@ fun AnimeDetailScreen(
             )
         }
     }
+
+    // Quality picker sheet for single episode download
+    val epForQuality = qualityPickerEpisode
+    if (epForQuality != null) {
+        val qualities = remember(epForQuality) {
+            epForQuality.streams
+                .filter { it.url.lowercase().contains("filedon.") }
+                .map { it.quality }
+                .distinct()
+        }
+        ModalBottomSheet(
+            onDismissRequest = { qualityPickerEpisode = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Unduh Episode ${epForQuality.formattedNumber}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Pilih resolusi video (.mp4 akan disimpan ke Downloads/FreeStream)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                qualities.forEach { quality ->
+                    Surface(
+                        onClick = {
+                            qualityPickerEpisode = null
+                            viewModel.downloadEpisode(
+                                context = context,
+                                episode = epForQuality,
+                                preferredQuality = quality
+                            ) { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "MP4 • $quality",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
+
+    // Batch Download Bottom Sheet
+    if (showBatchSheet && uiState.episodes.isNotEmpty()) {
+        val allEpisodesAsc = remember(uiState.episodes) {
+            uiState.episodes.sortedBy { it.episodeNumber }
+        }
+        val availableQualities = remember(allEpisodesAsc) {
+            val q = allEpisodesAsc
+                .flatMap { it.streams }
+                .filter { it.url.lowercase().contains("filedon.") }
+                .map { it.quality }
+                .distinct()
+            q.ifEmpty { listOf("720p", "480p") }
+        }
+        var selectedQuality by remember(availableQualities) {
+            mutableStateOf(
+                availableQualities.firstOrNull { it.contains("720") } ?: availableQualities.first()
+            )
+        }
+        var selectedIds by remember(allEpisodesAsc) {
+            mutableStateOf(
+                allEpisodesAsc
+                    .filter { ep ->
+                        val st = downloadsByEpisodeId[ep.id]?.status
+                        st != EpisodeDownloadManager.STATUS_COMPLETED &&
+                            st != EpisodeDownloadManager.STATUS_DOWNLOADING
+                    }
+                    .map { it.id }
+                    .toSet()
+            )
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { if (!isQueueingDownload) showBatchSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Download Batch",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedIds = if (selectedIds.size == allEpisodesAsc.size) {
+                                emptySet()
+                            } else {
+                                allEpisodesAsc.map { it.id }.toSet()
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = if (selectedIds.size == allEpisodesAsc.size) "Batal Semua" else "Pilih Semua"
+                        )
+                    }
+                }
+
+                // Quality chips
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 6.dp)
+                ) {
+                    items(availableQualities) { q ->
+                        FilterChip(
+                            selected = selectedQuality == q,
+                            onClick = { selectedQuality = q },
+                            label = { Text(q) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(allEpisodesAsc, key = { "batch_${it.id}" }) { ep ->
+                        val dlStatus = downloadsByEpisodeId[ep.id]?.status
+                        val isChecked = ep.id in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    selectedIds = if (isChecked) {
+                                        selectedIds - ep.id
+                                    } else {
+                                        selectedIds + ep.id
+                                    }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { checked ->
+                                    selectedIds = if (checked) selectedIds + ep.id else selectedIds - ep.id
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Episode ${ep.formattedNumber}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (ep.title.isNotBlank()) {
+                                    Text(
+                                        text = ep.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (dlStatus == EpisodeDownloadManager.STATUS_COMPLETED) {
+                                Text(
+                                    text = "Terunduh",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (dlStatus == EpisodeDownloadManager.STATUS_DOWNLOADING) {
+                                Text(
+                                    text = "Mengunduh...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        val chosen = allEpisodesAsc.filter { it.id in selectedIds }
+                        showBatchSheet = false
+                        Toast.makeText(
+                            context,
+                            "Menyiapkan ${chosen.size} episode ($selectedQuality)...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        viewModel.downloadBatch(
+                            context = context,
+                            episodes = chosen,
+                            preferredQuality = selectedQuality
+                        ) { msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    enabled = selectedIds.isNotEmpty() && !isQueueingDownload,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = CircleShape
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Unduh ${selectedIds.size} Episode ($selectedQuality)",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Delete downloaded episode confirmation
+    val targetDelete = deleteDownloadTarget
+    if (targetDelete != null) {
+        IosAlertDialog(
+            title = "Hapus Unduhan?",
+            message = "File Episode ${targetDelete.formattedEpisodeNumber} (${targetDelete.quality}) akan dihapus dari perangkat.",
+            confirmText = "Hapus",
+            dismissText = "Batal",
+            isDestructiveConfirm = true,
+            onConfirm = {
+                deleteDownloadTarget = null
+                viewModel.deleteDownload(context, targetDelete)
+                Toast.makeText(context, "Unduhan dihapus", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { deleteDownloadTarget = null }
+        )
+    }
 }
 
 @Composable
 private fun EpisodeListRow(
     episode: EpisodeSummary,
     isLastWatched: Boolean,
+    downloadState: DownloadedEpisodeEntity?,
     onClick: () -> Unit,
+    onDownloadClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -555,6 +938,54 @@ private fun EpisodeListRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                     )
+                }
+            }
+
+            IconButton(
+                onClick = onDownloadClick,
+                modifier = Modifier.size(38.dp)
+            ) {
+                when (downloadState?.status) {
+                    EpisodeDownloadManager.STATUS_DOWNLOADING -> {
+                        if (downloadState.totalBytes > 0L) {
+                            CircularProgressIndicator(
+                                progress = { downloadState.progressFraction },
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    EpisodeDownloadManager.STATUS_COMPLETED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadDone,
+                            contentDescription = "Terunduh",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    EpisodeDownloadManager.STATUS_FAILED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Ulangi Unduhan",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Unduh Episode",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }

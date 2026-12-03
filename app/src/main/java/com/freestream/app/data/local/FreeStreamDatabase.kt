@@ -8,13 +8,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [FavoriteAnimeEntity::class, WatchHistoryEntity::class],
-    version = 2,
+    entities = [FavoriteAnimeEntity::class, WatchHistoryEntity::class, DownloadedEpisodeEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class FreeStreamDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
     abstract fun watchHistoryDao(): WatchHistoryDao
+    abstract fun downloadDao(): DownloadDao
 
     companion object {
         @Volatile
@@ -27,6 +28,31 @@ abstract class FreeStreamDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS downloaded_episodes (
+                        episodeId TEXT NOT NULL PRIMARY KEY,
+                        animeSlug TEXT NOT NULL,
+                        animeTitle TEXT NOT NULL,
+                        animePoster TEXT NOT NULL,
+                        episodeNumber REAL NOT NULL,
+                        episodeTitle TEXT NOT NULL,
+                        quality TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        fileUri TEXT NOT NULL,
+                        systemDownloadId INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        downloadedBytes INTEGER NOT NULL DEFAULT 0,
+                        totalBytes INTEGER NOT NULL DEFAULT 0,
+                        downloadedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): FreeStreamDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(
@@ -34,7 +60,7 @@ abstract class FreeStreamDatabase : RoomDatabase() {
                     FreeStreamDatabase::class.java,
                     "freestream_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

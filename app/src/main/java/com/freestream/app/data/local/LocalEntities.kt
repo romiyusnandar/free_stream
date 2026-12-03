@@ -49,6 +49,38 @@ data class WatchHistoryEntity(
         }
 }
 
+@Entity(tableName = "downloaded_episodes")
+data class DownloadedEpisodeEntity(
+    @PrimaryKey val episodeId: String,
+    val animeSlug: String,
+    val animeTitle: String,
+    val animePoster: String,
+    val episodeNumber: Double,
+    val episodeTitle: String,
+    val quality: String,
+    val fileName: String,
+    val fileUri: String,
+    val systemDownloadId: Long,
+    val status: String, // DOWNLOADING, COMPLETED, FAILED
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedAt: Long = System.currentTimeMillis()
+) {
+    val formattedEpisodeNumber: String
+        get() = if (episodeNumber % 1.0 == 0.0) {
+            episodeNumber.toInt().toString()
+        } else {
+            episodeNumber.toString()
+        }
+
+    val progressFraction: Float
+        get() = if (totalBytes > 0L) {
+            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
 private fun formatDuration(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
     val hours = totalSeconds / 3600L

@@ -15,6 +15,12 @@ sealed interface ResolvedPlayback {
     data class WebEmbed(val embedUrl: String) : ResolvedPlayback
 }
 
+data class DownloadableMp4(
+    val url: String,
+    val quality: String,
+    val referer: String? = null
+)
+
 object StreamExtractor {
 
     private const val USER_AGENT =
@@ -69,6 +75,89 @@ object StreamExtractor {
         }
 
         ResolvedPlayback.WebEmbed(embedUrl)
+    }
+
+    /**
+     * Resolves a direct downloadable MP4 URL for an episode, preferring Filedon
+     * (which exposes a direct Cloudflare R2 MP4 URL via `props.url`) and matching
+     * the requested quality when available.
+     */
+    suspend fun resolveDownloadableMp4(
+        streams: List<StreamSource>,
+        preferredQuality: String? = null
+    ): DownloadableMp4? = withContext(Dispatchers.IO) {
+        if (streams.isEmpty()) return@withContext null
+
+        val orderedCandidates = buildList {
+            // 1. Exact quality match on Filedon
+            if (!preferredQuality.isNullOrBlank()) {
+                addAll(
+                    streams.filter {
+                        it.url.lowercase().contains("filedon.") &&
+                            it.quality.equals(preferredQuality, ignoreCase = true)
+                    }
+                )
+            }
+            // 2. Any Filedon stream (prefer 720p -> 480p -> 1080p -> others)
+            val filedonRest = streams.filter { it.url.lowercase().contains("filedon.") }
+                .sortedBy { qualityPriority(it.quality) }
+            addAll(filedonRest)
+
+            // 3. Direct .mp4 streams if any
+            addAll(streams.filter { it.url.lowercase().contains(".mp4") })
+        }.distinctBy { it.url }
+
+        for (candidate in orderedCandidates) {
+            val lower = candidate.url.lowercase()
+            if (lower.contains(".mp4")) {
+                return@withContext DownloadableMp4(
+                    url = candidate.url,
+                    quality = candidate.quality.ifBlank { "HD" },
+                    referer = null
+                )
+            }
+            if (lower.contains("filedon.")) {
+                val mp4Url = runCatching { extractFiledonDirectMp4(candidate.url) }.getOrNull()
+                if (!mp4Url.isNullOrBlank() && mp4Url.startsWith("http") && !mp4Url.lowercase().contains(".m3u8")) {
+                    return@withContext DownloadableMp4(
+                        url = mp4Url,
+                        quality = candidate.quality.ifBlank { "HD" },
+                        referer = "https://filedon.co/"
+                    )
+                }
+            }
+        }
+        null
+    }
+
+    private fun qualityPriority(quality: String): Int = when {
+        quality.contains("720") -> 0
+        quality.contains("480") -> 1
+        quality.contains("1080") -> 2
+        quality.contains("360") -> 3
+        else -> 4
+    }
+
+    private fun extractFiledonDirectMp4(embedUrl: String): String? {
+        val html = fetchHtml(embedUrl) ?: return null
+        val rawDataPage = dataPageRegex.find(html)?.groupValues?.getOrNull(1) ?: return null
+        val decodedJson = rawDataPage
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+
+        val root = Json.parseToJsonElement(decodedJson).jsonObject
+        val props = root["props"]?.jsonObject ?: return null
+
+        val directUrl = props["url"]?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        if (!directUrl.isNullOrBlank()) return directUrl
+
+        return props["media"]?.jsonObject?.get("url")?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() && it != "null" }
     }
 
     private fun fetchHtml(url: String): String? {

@@ -125,6 +125,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -307,7 +308,7 @@ fun PlayerScreen(
         if (nativeVideo == null) {
             null
         } else {
-            val dataSourceFactory = DefaultHttpDataSource.Factory()
+            val httpDataSourceFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(CHROME_MOBILE_UA)
                 .setAllowCrossProtocolRedirects(true)
                 .apply {
@@ -315,6 +316,7 @@ fun PlayerScreen(
                         setDefaultRequestProperties(mapOf("Referer" to nativeVideo.referer))
                     }
                 }
+            val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .build()

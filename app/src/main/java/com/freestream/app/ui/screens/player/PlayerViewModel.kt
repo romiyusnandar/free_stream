@@ -3,6 +3,7 @@ package com.freestream.app.ui.screens.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.freestream.app.data.download.EpisodeDownloadManager
 import com.freestream.app.data.remote.AnimeDetail
 import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.ResolvedPlayback
@@ -66,6 +67,9 @@ class PlayerViewModel(
     fun loadEpisode(episodeId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, reportMessage = null) }
+            val localDownload = repository.getDownload(episodeId)
+                ?.takeIf { it.status == EpisodeDownloadManager.STATUS_COMPLETED && it.fileUri.isNotBlank() }
+
             try {
                 val detailRes = repository.getAnimeDetail(animeSlug)
                 val episodes = detailRes.episodes.sortedBy { it.episodeNumber }
@@ -90,21 +94,38 @@ class PlayerViewModel(
                 }
                 latestKnownPositionMs = resumePos
 
-                val defaultStream = pickBestStream(target.streams)
+                val offlineSource = localDownload?.let {
+                    StreamSource(
+                        id = "offline_${it.episodeId}",
+                        serverName = "Offline",
+                        url = it.fileUri,
+                        quality = it.quality
+                    )
+                }
+                val enrichedTarget = if (offlineSource != null) {
+                    target.copy(streams = listOf(offlineSource) + target.streams)
+                } else {
+                    target
+                }
+                val defaultStream = offlineSource ?: pickBestStream(target.streams)
 
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         anime = detailRes.data,
                         allEpisodes = episodes,
-                        currentEpisode = target,
+                        currentEpisode = enrichedTarget,
                         selectedStream = defaultStream,
-                        resolvedPlayback = null,
+                        resolvedPlayback = if (offlineSource != null) {
+                            ResolvedPlayback.NativeVideo(videoUrl = offlineSource.url)
+                        } else {
+                            null
+                        },
                         resumePositionMs = resumePos
                     )
                 }
 
-                if (defaultStream != null) {
+                if (offlineSource == null && defaultStream != null) {
                     resolveStream(defaultStream)
                 }
 
@@ -119,11 +140,56 @@ class PlayerViewModel(
                     durationMs = savedHistory?.takeIf { it.episodeId == target.id }?.durationMs ?: 0L
                 )
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        error = e.localizedMessage ?: "Gagal memuat episode"
+                if (localDownload != null) {
+                    val offlineSource = StreamSource(
+                        id = "offline_${localDownload.episodeId}",
+                        serverName = "Offline",
+                        url = localDownload.fileUri,
+                        quality = localDownload.quality
                     )
+                    val offlineEp = EpisodeSummary(
+                        id = localDownload.episodeId,
+                        episodeNumber = localDownload.episodeNumber,
+                        title = localDownload.episodeTitle,
+                        thumbnail = localDownload.animePoster,
+                        streams = listOf(offlineSource)
+                    )
+                    val offlineAnime = AnimeDetail(
+                        id = localDownload.animeSlug,
+                        titleEnglish = localDownload.animeTitle,
+                        titleJapanese = localDownload.animeTitle,
+                        poster = localDownload.animePoster,
+                        slug = localDownload.animeSlug
+                    )
+                    val savedHistory = repository.getAnimeHistory(localDownload.animeSlug)
+                    val resumePos = if (savedHistory != null && savedHistory.episodeId == localDownload.episodeId) {
+                        val nearEnd = savedHistory.durationMs > 0L &&
+                            savedHistory.positionMs.toFloat() / savedHistory.durationMs.toFloat() >= 0.95f
+                        if (nearEnd) 0L else savedHistory.positionMs
+                    } else {
+                        0L
+                    }
+                    latestKnownPositionMs = resumePos
+
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = null,
+                            anime = offlineAnime,
+                            allEpisodes = listOf(offlineEp),
+                            currentEpisode = offlineEp,
+                            selectedStream = offlineSource,
+                            resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = localDownload.fileUri),
+                            resumePositionMs = resumePos
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = e.localizedMessage ?: "Gagal memuat episode"
+                        )
+                    }
                 }
             }
         }
@@ -177,6 +243,15 @@ class PlayerViewModel(
 
     private fun resolveStream(stream: StreamSource) {
         resolveJob?.cancel()
+        if (stream.url.startsWith("content://") || stream.url.startsWith("file://")) {
+            _uiState.update {
+                it.copy(
+                    isResolvingStream = false,
+                    resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = stream.url)
+                )
+            }
+            return
+        }
         resolveJob = viewModelScope.launch {
             _uiState.update { it.copy(isResolvingStream = true) }
             val resolved = StreamExtractor.resolve(stream.url)
@@ -191,21 +266,41 @@ class PlayerViewModel(
 
     fun selectEpisode(episode: EpisodeSummary) {
         val anime = _uiState.value.anime ?: return
-        val defaultStream = pickBestStream(episode.streams)
         latestKnownPositionMs = 0L
-        _uiState.update {
-            it.copy(
-                currentEpisode = episode,
-                selectedStream = defaultStream,
-                resolvedPlayback = null,
-                resumePositionMs = 0L,
-                reportMessage = null
-            )
-        }
-        if (defaultStream != null) {
-            resolveStream(defaultStream)
-        }
         viewModelScope.launch {
+            val localDownload = repository.getDownload(episode.id)
+                ?.takeIf { it.status == EpisodeDownloadManager.STATUS_COMPLETED && it.fileUri.isNotBlank() }
+            val offlineSource = localDownload?.let {
+                StreamSource(
+                    id = "offline_${it.episodeId}",
+                    serverName = "Offline",
+                    url = it.fileUri,
+                    quality = it.quality
+                )
+            }
+            val enrichedEpisode = if (offlineSource != null) {
+                episode.copy(streams = listOf(offlineSource) + episode.streams)
+            } else {
+                episode
+            }
+            val defaultStream = offlineSource ?: pickBestStream(episode.streams)
+
+            _uiState.update {
+                it.copy(
+                    currentEpisode = enrichedEpisode,
+                    selectedStream = defaultStream,
+                    resolvedPlayback = if (offlineSource != null) {
+                        ResolvedPlayback.NativeVideo(videoUrl = offlineSource.url)
+                    } else {
+                        null
+                    },
+                    resumePositionMs = 0L,
+                    reportMessage = null
+                )
+            }
+            if (offlineSource == null && defaultStream != null) {
+                resolveStream(defaultStream)
+            }
             repository.recordWatchHistory(
                 animeSlug = anime.slug,
                 animeTitle = anime.displayTitle,
