@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [FavoriteAnimeEntity::class, WatchHistoryEntity::class, DownloadedEpisodeEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FreeStreamDatabase : RoomDatabase() {
@@ -53,6 +53,12 @@ abstract class FreeStreamDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE downloaded_episodes ADD COLUMN errorMessage TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): FreeStreamDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(
@@ -60,7 +66,7 @@ abstract class FreeStreamDatabase : RoomDatabase() {
                     FreeStreamDatabase::class.java,
                     "freestream_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

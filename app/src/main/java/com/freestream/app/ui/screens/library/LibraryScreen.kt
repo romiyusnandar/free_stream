@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -101,7 +102,10 @@ fun LibraryScreen(
         }
     }
 
-    val hasActiveDownloads = downloads.any { it.status == EpisodeDownloadManager.STATUS_DOWNLOADING }
+    val hasActiveDownloads = downloads.any {
+        it.status == EpisodeDownloadManager.STATUS_DOWNLOADING ||
+            it.status == EpisodeDownloadManager.STATUS_QUEUED
+    }
     LaunchedEffect(hasActiveDownloads, selectedTab) {
         viewModel.syncDownloads(context)
         while (hasActiveDownloads) {
@@ -536,6 +540,7 @@ fun LibraryScreen(
                                     IosInsetDivider(startPadding = 16.dp)
                                     val isCompleted = item.status == EpisodeDownloadManager.STATUS_COMPLETED
                                     val isDownloading = item.status == EpisodeDownloadManager.STATUS_DOWNLOADING
+                                    val isQueued = item.status == EpisodeDownloadManager.STATUS_QUEUED
                                     val isFailed = item.status == EpisodeDownloadManager.STATUS_FAILED
                                     val isChecked = item.episodeId in selectedDownloadIds
 
@@ -594,6 +599,7 @@ fun LibraryScreen(
                                             }
                                             Spacer(modifier = Modifier.height(2.dp))
                                             val statusText = when {
+                                                isQueued -> "Menunggu antrian..."
                                                 isDownloading && item.totalBytes > 0L -> {
                                                     val pct = (item.progressFraction * 100).toInt()
                                                     "Mengunduh $pct% • ${formatDownloadSize(item.downloadedBytes)} / ${formatDownloadSize(item.totalBytes)}"
@@ -601,7 +607,7 @@ fun LibraryScreen(
                                                 isDownloading -> "Mengunduh..."
                                                 isCompleted && item.totalBytes > 0L -> "Terunduh • ${formatDownloadSize(item.totalBytes)}"
                                                 isCompleted -> "Siap ditonton offline"
-                                                else -> "Unduhan gagal • ketuk ulangi"
+                                                else -> item.errorMessage.ifBlank { "Unduhan gagal • ketuk ulangi" }
                                             }
                                             Text(
                                                 text = statusText,
@@ -611,7 +617,7 @@ fun LibraryScreen(
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             if (isDownloading && item.totalBytes > 0L) {
@@ -644,6 +650,17 @@ fun LibraryScreen(
                                                         imageVector = Icons.Rounded.PlayArrow,
                                                         contentDescription = "Putar offline",
                                                         tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { EpisodeDownloadManager.openInExternalPlayer(context, item) },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                        contentDescription = "Buka di player device",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(19.dp)
                                                     )
                                                 }
                                             } else if (isFailed) {

@@ -12,6 +12,7 @@ import com.freestream.app.data.remote.AnimeListItem
 import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.repository.AnimeRepository
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -63,14 +64,14 @@ class AnimeDetailViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                val detailDeferred = async { repository.getAnimeDetail(slug) }
-                val recDeferred = async {
-                    runCatching { repository.getRecommendations(slug, limit = 10) }
-                        .getOrDefault(emptyList())
+                val (detailRes, recs) = coroutineScope {
+                    val detailDeferred = async { repository.getAnimeDetail(slug) }
+                    val recDeferred = async {
+                        runCatching { repository.getRecommendations(slug, limit = 10) }
+                            .getOrDefault(emptyList())
+                    }
+                    detailDeferred.await() to recDeferred.await()
                 }
-
-                val detailRes = detailDeferred.await()
-                val recs = recDeferred.await()
 
                 _uiState.update {
                     it.copy(

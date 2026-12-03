@@ -61,10 +61,11 @@ data class DownloadedEpisodeEntity(
     val fileName: String,
     val fileUri: String,
     val systemDownloadId: Long,
-    val status: String, // DOWNLOADING, COMPLETED, FAILED
+    val status: String, // QUEUED, DOWNLOADING, COMPLETED, FAILED
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
-    val downloadedAt: Long = System.currentTimeMillis()
+    val downloadedAt: Long = System.currentTimeMillis(),
+    val errorMessage: String = ""
 ) {
     val formattedEpisodeNumber: String
         get() = if (episodeNumber % 1.0 == 0.0) {

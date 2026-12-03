@@ -70,6 +70,112 @@ class PlayerViewModel(
             val localDownload = repository.getDownload(episodeId)
                 ?.takeIf { it.status == EpisodeDownloadManager.STATUS_COMPLETED && it.fileUri.isNotBlank() }
 
+            // 1. Instant 100% offline playback whenever this episode is already downloaded!
+            if (localDownload != null) {
+                val completedList = repository.getCompletedAnimeDownloads(localDownload.animeSlug)
+                val offlineEpisodes = completedList.map { dl ->
+                    val src = StreamSource(
+                        id = "offline_${dl.episodeId}",
+                        serverName = "Offline",
+                        url = dl.fileUri,
+                        quality = dl.quality
+                    )
+                    EpisodeSummary(
+                        id = dl.episodeId,
+                        episodeNumber = dl.episodeNumber,
+                        title = dl.episodeTitle,
+                        thumbnail = dl.animePoster,
+                        streams = listOf(src)
+                    )
+                }.ifEmpty {
+                    val src = StreamSource(
+                        id = "offline_${localDownload.episodeId}",
+                        serverName = "Offline",
+                        url = localDownload.fileUri,
+                        quality = localDownload.quality
+                    )
+                    listOf(
+                        EpisodeSummary(
+                            id = localDownload.episodeId,
+                            episodeNumber = localDownload.episodeNumber,
+                            title = localDownload.episodeTitle,
+                            thumbnail = localDownload.animePoster,
+                            streams = listOf(src)
+                        )
+                    )
+                }
+
+                val offlineTarget = offlineEpisodes.find { it.id == localDownload.episodeId }
+                    ?: offlineEpisodes.first()
+                val offlineSource = offlineTarget.streams.first()
+                val offlineAnime = AnimeDetail(
+                    id = localDownload.animeSlug,
+                    titleEnglish = localDownload.animeTitle,
+                    titleJapanese = localDownload.animeTitle,
+                    poster = localDownload.animePoster,
+                    slug = localDownload.animeSlug
+                )
+                val savedHistory = repository.getAnimeHistory(localDownload.animeSlug)
+                val resumePos = if (savedHistory != null && savedHistory.episodeId == localDownload.episodeId) {
+                    val nearEnd = savedHistory.durationMs > 0L &&
+                        savedHistory.positionMs.toFloat() / savedHistory.durationMs.toFloat() >= 0.95f
+                    if (nearEnd) 0L else savedHistory.positionMs
+                } else {
+                    0L
+                }
+                latestKnownPositionMs = resumePos
+
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        error = null,
+                        anime = offlineAnime,
+                        allEpisodes = offlineEpisodes,
+                        currentEpisode = offlineTarget,
+                        selectedStream = offlineSource,
+                        resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = offlineSource.url),
+                        resumePositionMs = resumePos
+                    )
+                }
+
+                repository.recordWatchHistory(
+                    animeSlug = localDownload.animeSlug,
+                    animeTitle = localDownload.animeTitle,
+                    animePoster = localDownload.animePoster,
+                    episodeId = localDownload.episodeId,
+                    episodeNumber = localDownload.episodeNumber,
+                    episodeTitle = localDownload.episodeTitle,
+                    positionMs = resumePos,
+                    durationMs = savedHistory?.takeIf { it.episodeId == localDownload.episodeId }?.durationMs ?: 0L
+                )
+
+                // Silently enrich full episode list in background if internet is available
+                launch {
+                    runCatching { repository.getAnimeDetail(animeSlug) }.onSuccess { detailRes ->
+                        val episodes = detailRes.episodes.sortedBy { it.episodeNumber }
+                        val onlineTarget = episodes.find { it.id == episodeId }
+                        val mergedTarget = if (onlineTarget != null) {
+                            onlineTarget.copy(streams = listOf(offlineSource) + onlineTarget.streams)
+                        } else {
+                            offlineTarget
+                        }
+                        _uiState.update { cur ->
+                            if (cur.currentEpisode?.id == episodeId) {
+                                cur.copy(
+                                    anime = detailRes.data,
+                                    allEpisodes = episodes,
+                                    currentEpisode = mergedTarget
+                                )
+                            } else {
+                                cur
+                            }
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            // 2. Online streaming path
             try {
                 val detailRes = repository.getAnimeDetail(animeSlug)
                 val episodes = detailRes.episodes.sortedBy { it.episodeNumber }
@@ -94,38 +200,21 @@ class PlayerViewModel(
                 }
                 latestKnownPositionMs = resumePos
 
-                val offlineSource = localDownload?.let {
-                    StreamSource(
-                        id = "offline_${it.episodeId}",
-                        serverName = "Offline",
-                        url = it.fileUri,
-                        quality = it.quality
-                    )
-                }
-                val enrichedTarget = if (offlineSource != null) {
-                    target.copy(streams = listOf(offlineSource) + target.streams)
-                } else {
-                    target
-                }
-                val defaultStream = offlineSource ?: pickBestStream(target.streams)
+                val defaultStream = pickBestStream(target.streams)
 
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         anime = detailRes.data,
                         allEpisodes = episodes,
-                        currentEpisode = enrichedTarget,
+                        currentEpisode = target,
                         selectedStream = defaultStream,
-                        resolvedPlayback = if (offlineSource != null) {
-                            ResolvedPlayback.NativeVideo(videoUrl = offlineSource.url)
-                        } else {
-                            null
-                        },
+                        resolvedPlayback = null,
                         resumePositionMs = resumePos
                     )
                 }
 
-                if (offlineSource == null && defaultStream != null) {
+                if (defaultStream != null) {
                     resolveStream(defaultStream)
                 }
 
@@ -140,56 +229,11 @@ class PlayerViewModel(
                     durationMs = savedHistory?.takeIf { it.episodeId == target.id }?.durationMs ?: 0L
                 )
             } catch (e: Exception) {
-                if (localDownload != null) {
-                    val offlineSource = StreamSource(
-                        id = "offline_${localDownload.episodeId}",
-                        serverName = "Offline",
-                        url = localDownload.fileUri,
-                        quality = localDownload.quality
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        error = e.localizedMessage ?: "Gagal memuat episode"
                     )
-                    val offlineEp = EpisodeSummary(
-                        id = localDownload.episodeId,
-                        episodeNumber = localDownload.episodeNumber,
-                        title = localDownload.episodeTitle,
-                        thumbnail = localDownload.animePoster,
-                        streams = listOf(offlineSource)
-                    )
-                    val offlineAnime = AnimeDetail(
-                        id = localDownload.animeSlug,
-                        titleEnglish = localDownload.animeTitle,
-                        titleJapanese = localDownload.animeTitle,
-                        poster = localDownload.animePoster,
-                        slug = localDownload.animeSlug
-                    )
-                    val savedHistory = repository.getAnimeHistory(localDownload.animeSlug)
-                    val resumePos = if (savedHistory != null && savedHistory.episodeId == localDownload.episodeId) {
-                        val nearEnd = savedHistory.durationMs > 0L &&
-                            savedHistory.positionMs.toFloat() / savedHistory.durationMs.toFloat() >= 0.95f
-                        if (nearEnd) 0L else savedHistory.positionMs
-                    } else {
-                        0L
-                    }
-                    latestKnownPositionMs = resumePos
-
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            error = null,
-                            anime = offlineAnime,
-                            allEpisodes = listOf(offlineEp),
-                            currentEpisode = offlineEp,
-                            selectedStream = offlineSource,
-                            resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = localDownload.fileUri),
-                            resumePositionMs = resumePos
-                        )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            error = e.localizedMessage ?: "Gagal memuat episode"
-                        )
-                    }
                 }
             }
         }

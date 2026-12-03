@@ -68,19 +68,26 @@ interface DownloadDao {
     @Query("SELECT * FROM downloaded_episodes WHERE status = 'DOWNLOADING'")
     suspend fun getActiveDownloads(): List<DownloadedEpisodeEntity>
 
+    @Query("SELECT * FROM downloaded_episodes WHERE status = 'QUEUED' ORDER BY downloadedAt ASC, episodeNumber ASC")
+    suspend fun getQueuedDownloads(): List<DownloadedEpisodeEntity>
+
+    @Query("SELECT * FROM downloaded_episodes WHERE animeSlug = :slug AND status = 'COMPLETED' ORDER BY episodeNumber ASC")
+    suspend fun getCompletedAnimeDownloads(slug: String): List<DownloadedEpisodeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDownload(download: DownloadedEpisodeEntity)
 
     @Query(
         "UPDATE downloaded_episodes SET status = :status, downloadedBytes = :downloadedBytes, " +
-            "totalBytes = :totalBytes, fileUri = :fileUri WHERE episodeId = :episodeId"
+            "totalBytes = :totalBytes, fileUri = :fileUri, errorMessage = :errorMessage WHERE episodeId = :episodeId"
     )
     suspend fun updateDownloadState(
         episodeId: String,
         status: String,
         downloadedBytes: Long,
         totalBytes: Long,
-        fileUri: String
+        fileUri: String,
+        errorMessage: String = ""
     )
 
     @Query("DELETE FROM downloaded_episodes WHERE episodeId = :episodeId")

@@ -2,8 +2,10 @@ package com.freestream.app.data.download
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.widget.Toast
 import androidx.core.net.toUri
 import com.freestream.app.data.local.DownloadDao
 import com.freestream.app.data.local.DownloadedEpisodeEntity
@@ -11,19 +13,43 @@ import com.freestream.app.data.remote.AnimeDetail
 import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.StreamExtractor
 import com.freestream.app.data.repository.AnimeRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 object EpisodeDownloadManager {
 
+    const val STATUS_QUEUED = "QUEUED"
     const val STATUS_DOWNLOADING = "DOWNLOADING"
     const val STATUS_COMPLETED = "COMPLETED"
     const val STATUS_FAILED = "FAILED"
 
+    private const val MAX_CONCURRENT_DOWNLOADS = 2
+
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    private val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queueMutex = Mutex()
+
+    // In-memory cache of EpisodeSummary + AnimeDetail for queued batch items
+    private data class QueuedMeta(
+        val anime: AnimeDetail,
+        val episode: EpisodeSummary,
+        val preferredQuality: String?
+    )
+
+    private val pendingMetaMap = ConcurrentHashMap<String, QueuedMeta>()
+    private val activeHlsJobs = ConcurrentHashMap<String, Job>()
 
     data class EnqueueResult(
         val success: Boolean,
@@ -41,33 +67,70 @@ object EpisodeDownloadManager {
         downloadDao: DownloadDao,
         anime: AnimeDetail,
         episode: EpisodeSummary,
-        preferredQuality: String? = null
+        preferredQuality: String? = null,
+        allowQueued: Boolean = false
     ): EnqueueResult = withContext(Dispatchers.IO) {
         val existing = downloadDao.getDownload(episode.id)
-        if (existing != null && existing.status == STATUS_DOWNLOADING) {
-            return@withContext EnqueueResult(false, "Episode ${episode.formattedNumber} sedang diunduh")
+        if (existing != null &&
+            (existing.status == STATUS_DOWNLOADING || (!allowQueued && existing.status == STATUS_QUEUED))
+        ) {
+            return@withContext EnqueueResult(false, "Episode ${episode.formattedNumber} sudah dalam antrian")
         }
         if (existing != null && existing.status == STATUS_COMPLETED && isLocalFileAccessible(context, existing.fileUri)) {
             return@withContext EnqueueResult(false, "Episode ${episode.formattedNumber} sudah terunduh")
         }
 
-        var mp4 = StreamExtractor.resolveDownloadableMp4(
+        val hasSupportedServer = episode.streams.any { StreamExtractor.isDownloadableServer(it) }
+        if (!hasSupportedServer) {
+            saveFailedRecord(
+                downloadDao = downloadDao,
+                anime = anime,
+                episode = episode,
+                quality = preferredQuality ?: "HD",
+                reason = "Hanya tersedia server Mega (tidak mendukung direct download)"
+            )
+            return@withContext EnqueueResult(
+                false,
+                "Episode ${episode.formattedNumber} hanya memiliki server Mega"
+            )
+        }
+
+        var resolved = StreamExtractor.resolveDownloadableStream(
             streams = episode.streams,
             preferredQuality = preferredQuality
         )
         var attempt = 1
-        while (mp4 == null && attempt < 3) {
-            delay(700L * attempt)
-            mp4 = StreamExtractor.resolveDownloadableMp4(
+        while (resolved == null && attempt < 3) {
+            delay(800L * attempt)
+            resolved = StreamExtractor.resolveDownloadableStream(
                 streams = episode.streams,
                 preferredQuality = preferredQuality
             )
             attempt++
         }
 
-        if (mp4 == null) {
-            val safeAnimeTitle = sanitizeFileName(anime.displayTitle).take(48).ifBlank { "Anime" }
-            val fallbackQ = preferredQuality?.ifBlank { "HD" } ?: "HD"
+        if (resolved == null) {
+            saveFailedRecord(
+                downloadDao = downloadDao,
+                anime = anime,
+                episode = episode,
+                quality = preferredQuality ?: "HD",
+                reason = "Link video Filedon/VidHide gagal dimuat"
+            )
+            return@withContext EnqueueResult(
+                false,
+                "Link video tidak tersedia untuk Episode ${episode.formattedNumber}"
+            )
+        }
+
+        val safeAnimeTitle = sanitizeFileName(anime.displayTitle).take(48).ifBlank { "Anime" }
+        val safeQuality = sanitizeFileName(resolved.quality).ifBlank { "HD" }
+
+        // Path A: VidHide / HLS fallback -> pure-Kotlin segment downloader to Downloads/FreeStream/*.ts
+        if (resolved.isHls) {
+            val hlsFileName = "$safeAnimeTitle - Ep ${episode.formattedNumber} ($safeQuality).ts"
+            val appContext = context.applicationContext
+
             downloadDao.upsertDownload(
                 DownloadedEpisodeEntity(
                     episodeId = episode.id,
@@ -76,29 +139,75 @@ object EpisodeDownloadManager {
                     animePoster = anime.poster,
                     episodeNumber = episode.episodeNumber,
                     episodeTitle = episode.title.ifBlank { "Episode ${episode.formattedNumber}" },
-                    quality = fallbackQ,
-                    fileName = "$safeAnimeTitle - Ep ${episode.formattedNumber} ($fallbackQ).mp4",
+                    quality = resolved.quality,
+                    fileName = hlsFileName,
                     fileUri = "",
-                    systemDownloadId = -1L,
-                    status = STATUS_FAILED,
+                    systemDownloadId = -2L, // Marks HLS download managed by HlsSegmentDownloader
+                    status = STATUS_DOWNLOADING,
                     downloadedBytes = 0L,
                     totalBytes = 0L,
-                    downloadedAt = System.currentTimeMillis()
+                    downloadedAt = System.currentTimeMillis(),
+                    errorMessage = ""
                 )
             )
+
+            val job = queueScope.launch {
+                try {
+                    val result = HlsSegmentDownloader.downloadToPublicDownloads(
+                        context = appContext,
+                        playlistUrl = resolved.url,
+                        referer = resolved.referer,
+                        fileName = hlsFileName,
+                        onProgress = { downloaded, estimatedTotal ->
+                            downloadDao.updateDownloadState(
+                                episodeId = episode.id,
+                                status = STATUS_DOWNLOADING,
+                                downloadedBytes = downloaded,
+                                totalBytes = estimatedTotal,
+                                fileUri = "",
+                                errorMessage = ""
+                            )
+                        }
+                    )
+                    downloadDao.updateDownloadState(
+                        episodeId = episode.id,
+                        status = STATUS_COMPLETED,
+                        downloadedBytes = result.totalBytes,
+                        totalBytes = result.totalBytes,
+                        fileUri = result.fileUri,
+                        errorMessage = ""
+                    )
+                } catch (_: CancellationException) {
+                    // User cancelled/deleted
+                } catch (e: Exception) {
+                    downloadDao.updateDownloadState(
+                        episodeId = episode.id,
+                        status = STATUS_FAILED,
+                        downloadedBytes = 0L,
+                        totalBytes = 0L,
+                        fileUri = "",
+                        errorMessage = e.localizedMessage ?: "Unduhan HLS VidHide gagal"
+                    )
+                } finally {
+                    activeHlsJobs.remove(episode.id)
+                    if (downloadDao.getQueuedDownloads().isNotEmpty()) {
+                        drainQueue(appContext, downloadDao)
+                    }
+                }
+            }
+            activeHlsJobs[episode.id] = job
             return@withContext EnqueueResult(
-                false,
-                "Server MP4 (Filedon) gagal dimuat untuk Episode ${episode.formattedNumber}"
+                true,
+                "Mengunduh Episode ${episode.formattedNumber} (${resolved.quality} • HLS)"
             )
         }
 
-        val safeAnimeTitle = sanitizeFileName(anime.displayTitle).take(48).ifBlank { "Anime" }
-        val safeQuality = sanitizeFileName(mp4.quality).ifBlank { "HD" }
+        // Path B: Direct MP4 (Filedon) -> Android system DownloadManager
         val fileName = "$safeAnimeTitle - Ep ${episode.formattedNumber} ($safeQuality).mp4"
 
         return@withContext runCatching {
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val request = DownloadManager.Request(mp4.url.toUri())
+            val request = DownloadManager.Request(resolved.url.toUri())
                 .setTitle("${anime.displayTitle} • Ep ${episode.formattedNumber}")
                 .setDescription("Mengunduh video ($safeQuality) ke Downloads/FreeStream")
                 .setMimeType("video/mp4")
@@ -111,8 +220,8 @@ object EpisodeDownloadManager {
                 .setAllowedOverRoaming(true)
                 .addRequestHeader("User-Agent", USER_AGENT)
                 .apply {
-                    if (!mp4.referer.isNullOrBlank()) {
-                        addRequestHeader("Referer", mp4.referer)
+                    if (!resolved.referer.isNullOrBlank()) {
+                        addRequestHeader("Referer", resolved.referer)
                     }
                 }
 
@@ -130,22 +239,35 @@ object EpisodeDownloadManager {
                     animePoster = anime.poster,
                     episodeNumber = episode.episodeNumber,
                     episodeTitle = episode.title.ifBlank { "Episode ${episode.formattedNumber}" },
-                    quality = mp4.quality,
+                    quality = resolved.quality,
                     fileName = fileName,
                     fileUri = fallbackPath,
                     systemDownloadId = downloadId,
                     status = STATUS_DOWNLOADING,
                     downloadedBytes = 0L,
                     totalBytes = 0L,
-                    downloadedAt = System.currentTimeMillis()
+                    downloadedAt = System.currentTimeMillis(),
+                    errorMessage = ""
                 )
             )
-            EnqueueResult(true, "Mengunduh Episode ${episode.formattedNumber} (${mp4.quality})")
+            EnqueueResult(true, "Mengunduh Episode ${episode.formattedNumber} (${resolved.quality})")
         }.getOrElse { e ->
-            EnqueueResult(false, "Gagal memulai unduhan: ${e.localizedMessage ?: "error"}")
+            val reason = e.localizedMessage ?: "Gagal memulai DownloadManager"
+            saveFailedRecord(
+                downloadDao = downloadDao,
+                anime = anime,
+                episode = episode,
+                quality = resolved.quality,
+                reason = reason
+            )
+            EnqueueResult(false, "Gagal memulai unduhan: $reason")
         }
     }
 
+    /**
+     * Queues multiple episodes as QUEUED and drains them with MAX_CONCURRENT_DOWNLOADS = 2,
+     * resolving each episode's fresh Filedon MP4 URL right before it starts downloading.
+     */
     suspend fun enqueueBatchDownloads(
         context: Context,
         downloadDao: DownloadDao,
@@ -156,26 +278,63 @@ object EpisodeDownloadManager {
         var queued = 0
         var skipped = 0
         var failed = 0
+        val appContext = context.applicationContext
 
         for (ep in episodes.sortedBy { it.episodeNumber }) {
             val existing = downloadDao.getDownload(ep.id)
             if (existing != null &&
                 (existing.status == STATUS_DOWNLOADING ||
-                    (existing.status == STATUS_COMPLETED && isLocalFileAccessible(context, existing.fileUri)))
+                    existing.status == STATUS_QUEUED ||
+                    (existing.status == STATUS_COMPLETED && isLocalFileAccessible(appContext, existing.fileUri)))
             ) {
                 skipped++
                 continue
             }
 
-            val res = enqueueEpisodeDownload(
-                context = context,
-                downloadDao = downloadDao,
-                anime = anime,
-                episode = ep,
-                preferredQuality = preferredQuality
+            val hasSupportedServer = ep.streams.any { StreamExtractor.isDownloadableServer(it) }
+            if (!hasSupportedServer) {
+                saveFailedRecord(
+                    downloadDao = downloadDao,
+                    anime = anime,
+                    episode = ep,
+                    quality = preferredQuality ?: "HD",
+                    reason = "Hanya tersedia server Mega"
+                )
+                failed++
+                continue
+            }
+
+            val safeAnimeTitle = sanitizeFileName(anime.displayTitle).take(48).ifBlank { "Anime" }
+            val qualityLabel = preferredQuality?.ifBlank { "HD" } ?: "HD"
+            val fileName = "$safeAnimeTitle - Ep ${ep.formattedNumber} ($qualityLabel).mp4"
+
+            pendingMetaMap[ep.id] = QueuedMeta(anime, ep, preferredQuality)
+            downloadDao.upsertDownload(
+                DownloadedEpisodeEntity(
+                    episodeId = ep.id,
+                    animeSlug = anime.slug,
+                    animeTitle = anime.displayTitle,
+                    animePoster = anime.poster,
+                    episodeNumber = ep.episodeNumber,
+                    episodeTitle = ep.title.ifBlank { "Episode ${ep.formattedNumber}" },
+                    quality = qualityLabel,
+                    fileName = fileName,
+                    fileUri = "",
+                    systemDownloadId = -1L,
+                    status = STATUS_QUEUED,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    downloadedAt = System.currentTimeMillis(),
+                    errorMessage = ""
+                )
             )
-            if (res.success) queued++ else failed++
-            delay(350L)
+            queued++
+        }
+
+        if (queued > 0) {
+            queueScope.launch {
+                drainQueue(appContext, downloadDao)
+            }
         }
 
         BatchEnqueueResult(
@@ -183,6 +342,40 @@ object EpisodeDownloadManager {
             skippedCount = skipped,
             failedCount = failed
         )
+    }
+
+    private suspend fun drainQueue(context: Context, downloadDao: DownloadDao) {
+        queueMutex.withLock {
+            val activeCount = downloadDao.getActiveDownloads().size
+            val slotsAvailable = (MAX_CONCURRENT_DOWNLOADS - activeCount).coerceAtLeast(0)
+            if (slotsAvailable <= 0) return
+
+            val queuedItems = downloadDao.getQueuedDownloads().take(slotsAvailable)
+            for (item in queuedItems) {
+                val meta = pendingMetaMap.remove(item.episodeId)
+                if (meta != null) {
+                    enqueueEpisodeDownload(
+                        context = context,
+                        downloadDao = downloadDao,
+                        anime = meta.anime,
+                        episode = meta.episode,
+                        preferredQuality = meta.preferredQuality,
+                        allowQueued = true
+                    )
+                    delay(400L)
+                } else {
+                    // App was restarted while item was queued; mark failed so user can tap retry
+                    downloadDao.updateDownloadState(
+                        episodeId = item.episodeId,
+                        status = STATUS_FAILED,
+                        downloadedBytes = 0L,
+                        totalBytes = 0L,
+                        fileUri = "",
+                        errorMessage = "Antrian terhenti • ketuk ulangi"
+                    )
+                }
+            }
+        }
     }
 
     suspend fun retryDownload(
@@ -195,7 +388,6 @@ object EpisodeDownloadManager {
             val ep = detail.episodes.find { it.id == item.episodeId }
                 ?: return@withContext EnqueueResult(false, "Episode ${item.formattedEpisodeNumber} tidak ditemukan")
 
-            // Clean old failed download task if any
             if (item.systemDownloadId > 0L) {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 runCatching { dm.remove(item.systemDownloadId) }
@@ -218,10 +410,23 @@ object EpisodeDownloadManager {
         downloadDao: DownloadDao
     ) = withContext(Dispatchers.IO) {
         val active = downloadDao.getActiveDownloads()
-        if (active.isEmpty()) return@withContext
-
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+
         for (item in active) {
+            if (item.systemDownloadId == -2L) {
+                // HLS download: if app restarted and coroutine is no longer active, mark failed
+                if (!activeHlsJobs.containsKey(item.episodeId)) {
+                    downloadDao.updateDownloadState(
+                        episodeId = item.episodeId,
+                        status = STATUS_FAILED,
+                        downloadedBytes = item.downloadedBytes,
+                        totalBytes = item.totalBytes,
+                        fileUri = item.fileUri,
+                        errorMessage = "Unduhan HLS terhenti • ketuk ulangi"
+                    )
+                }
+                continue
+            }
             if (item.systemDownloadId <= 0L) continue
             val query = DownloadManager.Query().setFilterById(item.systemDownloadId)
             runCatching {
@@ -232,17 +437,20 @@ object EpisodeDownloadManager {
                             status = STATUS_FAILED,
                             downloadedBytes = item.downloadedBytes,
                             totalBytes = item.totalBytes,
-                            fileUri = item.fileUri
+                            fileUri = item.fileUri,
+                            errorMessage = "Unduhan dibatalkan dari sistem"
                         )
                         return@use
                     }
 
                     val statusCol = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                    val reasonCol = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
                     val downloadedCol = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                     val totalCol = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
                     val localUriCol = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
 
                     val dmStatus = if (statusCol >= 0) cursor.getInt(statusCol) else DownloadManager.STATUS_RUNNING
+                    val dmReason = if (reasonCol >= 0) cursor.getInt(reasonCol) else 0
                     val downloaded = if (downloadedCol >= 0) cursor.getLong(downloadedCol).coerceAtLeast(0L) else 0L
                     val total = if (totalCol >= 0) cursor.getLong(totalCol).coerceAtLeast(0L) else 0L
                     val localUri = if (localUriCol >= 0) cursor.getString(localUriCol).orEmpty() else ""
@@ -261,15 +469,27 @@ object EpisodeDownloadManager {
                         else -> STATUS_DOWNLOADING
                     }
 
+                    val errorText = if (mappedStatus == STATUS_FAILED) {
+                        mapDownloadFailureReason(dmReason)
+                    } else {
+                        ""
+                    }
+
                     downloadDao.updateDownloadState(
                         episodeId = item.episodeId,
                         status = mappedStatus,
                         downloadedBytes = downloaded,
                         totalBytes = total,
-                        fileUri = resolvedUri
+                        fileUri = resolvedUri,
+                        errorMessage = errorText
                     )
                 }
             }
+        }
+
+        // Start next queued episodes if slots freed up
+        if (downloadDao.getQueuedDownloads().isNotEmpty()) {
+            drainQueue(context.applicationContext, downloadDao)
         }
     }
 
@@ -278,6 +498,8 @@ object EpisodeDownloadManager {
         downloadDao: DownloadDao,
         item: DownloadedEpisodeEntity
     ) = withContext(Dispatchers.IO) {
+        pendingMetaMap.remove(item.episodeId)
+        activeHlsJobs.remove(item.episodeId)?.cancel()
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         if (item.systemDownloadId > 0L) {
             runCatching { dm.remove(item.systemDownloadId) }
@@ -299,6 +521,37 @@ object EpisodeDownloadManager {
         downloadDao.deleteDownload(item.episodeId)
     }
 
+    fun resolvePlayableUri(context: Context, item: DownloadedEpisodeEntity): Uri? {
+        if (item.systemDownloadId > 0L) {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val dmUri = runCatching { dm.getUriForDownloadedFile(item.systemDownloadId) }.getOrNull()
+            if (dmUri != null) return dmUri
+        }
+        if (item.fileUri.isNotBlank()) {
+            return runCatching { Uri.parse(item.fileUri) }.getOrNull()
+        }
+        return null
+    }
+
+    fun openInExternalPlayer(context: Context, item: DownloadedEpisodeEntity) {
+        val uri = resolvePlayableUri(context, item)
+        if (uri == null) {
+            Toast.makeText(context, "File video tidak ditemukan", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mimeType = if (item.fileName.lowercase().endsWith(".ts")) "video/mp2t" else "video/mp4"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mimeType)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Putar video dengan"))
+        }.onFailure {
+            Toast.makeText(context, "Tidak ada pemutar video eksternal ditemukan", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun isLocalFileAccessible(context: Context, uriString: String): Boolean {
         if (uriString.isBlank()) return false
         return runCatching {
@@ -314,6 +567,51 @@ object EpisodeDownloadManager {
                 else -> false
             }
         }.getOrDefault(false)
+    }
+
+    private suspend fun saveFailedRecord(
+        downloadDao: DownloadDao,
+        anime: AnimeDetail,
+        episode: EpisodeSummary,
+        quality: String,
+        reason: String
+    ) {
+        val safeAnimeTitle = sanitizeFileName(anime.displayTitle).take(48).ifBlank { "Anime" }
+        val safeQ = sanitizeFileName(quality).ifBlank { "HD" }
+        downloadDao.upsertDownload(
+            DownloadedEpisodeEntity(
+                episodeId = episode.id,
+                animeSlug = anime.slug,
+                animeTitle = anime.displayTitle,
+                animePoster = anime.poster,
+                episodeNumber = episode.episodeNumber,
+                episodeTitle = episode.title.ifBlank { "Episode ${episode.formattedNumber}" },
+                quality = safeQ,
+                fileName = "$safeAnimeTitle - Ep ${episode.formattedNumber} ($safeQ).mp4",
+                fileUri = "",
+                systemDownloadId = -1L,
+                status = STATUS_FAILED,
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                downloadedAt = System.currentTimeMillis(),
+                errorMessage = reason
+            )
+        )
+    }
+
+    private fun mapDownloadFailureReason(reason: Int): String = when (reason) {
+        403 -> "HTTP 403 • Akses ditolak / link kadaluarsa"
+        404 -> "HTTP 404 • File tidak ditemukan di server"
+        429 -> "HTTP 429 • Terlalu banyak permintaan (rate limit)"
+        in 400..499 -> "HTTP $reason • Permintaan ditolak server"
+        in 500..599 -> "HTTP $reason • Server sedang bermasalah"
+        DownloadManager.ERROR_HTTP_DATA_ERROR -> "Koneksi jaringan terputus"
+        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "Terlalu banyak pengalihan URL"
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Penyimpanan perangkat penuh"
+        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "File dengan nama sama sudah ada"
+        DownloadManager.ERROR_CANNOT_RESUME -> "Unduhan tidak dapat dilanjutkan"
+        DownloadManager.ERROR_FILE_ERROR -> "Gagal menulis file ke penyimpanan"
+        else -> "Unduhan gagal (kode $reason)"
     }
 
     private fun sanitizeFileName(raw: String): String {

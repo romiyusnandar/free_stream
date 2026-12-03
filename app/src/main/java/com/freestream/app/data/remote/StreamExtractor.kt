@@ -15,9 +15,10 @@ sealed interface ResolvedPlayback {
     data class WebEmbed(val embedUrl: String) : ResolvedPlayback
 }
 
-data class DownloadableMp4(
+data class DownloadableStream(
     val url: String,
     val quality: String,
+    val isHls: Boolean,
     val referer: String? = null
 )
 
@@ -78,18 +79,19 @@ object StreamExtractor {
     }
 
     /**
-     * Resolves a direct downloadable MP4 URL for an episode, preferring Filedon
-     * (which exposes a direct Cloudflare R2 MP4 URL via `props.url`) and matching
-     * the requested quality when available.
+     * Resolves the best downloadable stream for an episode:
+     * 1. Filedon direct MP4 (fastest, downloaded via Android DownloadManager)
+     * 2. Any direct .mp4 stream
+     * 3. VidHide / EarnVids HLS (.m3u8) fallback (downloaded via HlsSegmentDownloader)
+     * 4. Filedon HLS (.m3u8) fallback if no direct MP4 was exposed
      */
-    suspend fun resolveDownloadableMp4(
+    suspend fun resolveDownloadableStream(
         streams: List<StreamSource>,
         preferredQuality: String? = null
-    ): DownloadableMp4? = withContext(Dispatchers.IO) {
+    ): DownloadableStream? = withContext(Dispatchers.IO) {
         if (streams.isEmpty()) return@withContext null
 
-        val orderedCandidates = buildList {
-            // 1. Exact quality match on Filedon
+        val mp4Candidates = buildList {
             if (!preferredQuality.isNullOrBlank()) {
                 addAll(
                     streams.filter {
@@ -98,36 +100,102 @@ object StreamExtractor {
                     }
                 )
             }
-            // 2. Any Filedon stream (prefer 720p -> 480p -> 1080p -> others)
-            val filedonRest = streams.filter { it.url.lowercase().contains("filedon.") }
-                .sortedBy { qualityPriority(it.quality) }
-            addAll(filedonRest)
-
-            // 3. Direct .mp4 streams if any
+            addAll(
+                streams.filter { it.url.lowercase().contains("filedon.") }
+                    .sortedBy { qualityPriority(it.quality) }
+            )
             addAll(streams.filter { it.url.lowercase().contains(".mp4") })
         }.distinctBy { it.url }
 
-        for (candidate in orderedCandidates) {
+        // Pass 1: Direct MP4 (Filedon or direct .mp4)
+        for (candidate in mp4Candidates) {
             val lower = candidate.url.lowercase()
             if (lower.contains(".mp4")) {
-                return@withContext DownloadableMp4(
+                return@withContext DownloadableStream(
                     url = candidate.url,
                     quality = candidate.quality.ifBlank { "HD" },
+                    isHls = false,
                     referer = null
                 )
             }
             if (lower.contains("filedon.")) {
                 val mp4Url = runCatching { extractFiledonDirectMp4(candidate.url) }.getOrNull()
                 if (!mp4Url.isNullOrBlank() && mp4Url.startsWith("http") && !mp4Url.lowercase().contains(".m3u8")) {
-                    return@withContext DownloadableMp4(
+                    return@withContext DownloadableStream(
                         url = mp4Url,
                         quality = candidate.quality.ifBlank { "HD" },
+                        isHls = false,
+                        referer = "https://filedon.co/"
+                    )
+                }
+            }
+        }
+
+        // Pass 2: VidHide / EarnVids HLS fallback
+        val hlsCandidates = buildList {
+            if (!preferredQuality.isNullOrBlank()) {
+                addAll(
+                    streams.filter {
+                        val l = it.url.lowercase()
+                        (l.contains("vidhide") || l.contains("earnvids")) &&
+                            it.quality.equals(preferredQuality, ignoreCase = true)
+                    }
+                )
+            }
+            addAll(
+                streams.filter {
+                    val l = it.url.lowercase()
+                    l.contains("vidhide") || l.contains("earnvids") || l.contains(".m3u8")
+                }.sortedBy { qualityPriority(it.quality) }
+            )
+            // Also fallback to Filedon HLS if direct MP4 wasn't available
+            addAll(streams.filter { it.url.lowercase().contains("filedon.") })
+        }.distinctBy { it.url }
+
+        for (candidate in hlsCandidates) {
+            val lower = candidate.url.lowercase()
+            if (lower.contains(".m3u8")) {
+                return@withContext DownloadableStream(
+                    url = candidate.url,
+                    quality = candidate.quality.ifBlank { "HD" },
+                    isHls = true,
+                    referer = null
+                )
+            }
+            if (lower.contains("vidhide") || lower.contains("earnvids")) {
+                val hlsUrl = runCatching { extractVidHideVideoUrl(candidate.url) }.getOrNull()
+                if (!hlsUrl.isNullOrBlank() && hlsUrl.startsWith("http")) {
+                    val host = Uri.parse(candidate.url).host.orEmpty()
+                    return@withContext DownloadableStream(
+                        url = hlsUrl,
+                        quality = candidate.quality.ifBlank { "HD" },
+                        isHls = true,
+                        referer = if (host.isNotBlank()) "https://$host/" else null
+                    )
+                }
+            }
+            if (lower.contains("filedon.")) {
+                val hlsUrl = runCatching { extractFiledonVideoUrl(candidate.url) }.getOrNull()
+                if (!hlsUrl.isNullOrBlank() && hlsUrl.startsWith("http")) {
+                    return@withContext DownloadableStream(
+                        url = hlsUrl,
+                        quality = candidate.quality.ifBlank { "HD" },
+                        isHls = hlsUrl.lowercase().contains(".m3u8"),
                         referer = "https://filedon.co/"
                     )
                 }
             }
         }
         null
+    }
+
+    fun isDownloadableServer(stream: StreamSource): Boolean {
+        val l = stream.url.lowercase()
+        return l.contains("filedon.") ||
+            l.contains("vidhide") ||
+            l.contains("earnvids") ||
+            l.contains(".mp4") ||
+            l.contains(".m3u8")
     }
 
     private fun qualityPriority(quality: String): Int = when {

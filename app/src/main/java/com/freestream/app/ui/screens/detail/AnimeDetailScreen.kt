@@ -71,6 +71,7 @@ import coil3.compose.AsyncImage
 import com.freestream.app.data.download.EpisodeDownloadManager
 import com.freestream.app.data.local.DownloadedEpisodeEntity
 import com.freestream.app.data.remote.EpisodeSummary
+import com.freestream.app.data.remote.StreamExtractor
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.IosAlertDialog
@@ -101,7 +102,8 @@ fun AnimeDetailScreen(
     var deleteDownloadTarget by remember { mutableStateOf<DownloadedEpisodeEntity?>(null) }
 
     val hasActiveDownloads = downloadsByEpisodeId.values.any {
-        it.status == EpisodeDownloadManager.STATUS_DOWNLOADING
+        it.status == EpisodeDownloadManager.STATUS_DOWNLOADING ||
+            it.status == EpisodeDownloadManager.STATUS_QUEUED
     }
     LaunchedEffect(hasActiveDownloads) {
         viewModel.syncDownloads(context)
@@ -469,25 +471,26 @@ fun AnimeDetailScreen(
                                     EpisodeDownloadManager.STATUS_COMPLETED -> {
                                         deleteDownloadTarget = downloadState
                                     }
-                                    EpisodeDownloadManager.STATUS_DOWNLOADING -> {
+                                    EpisodeDownloadManager.STATUS_DOWNLOADING,
+                                    EpisodeDownloadManager.STATUS_QUEUED -> {
                                         Toast.makeText(
                                             context,
-                                            "Episode ${ep.formattedNumber} sedang diunduh",
+                                            "Episode ${ep.formattedNumber} sedang dalam antrian unduhan",
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
                                     else -> {
-                                        val filedonQualities = ep.streams
-                                            .filter { it.url.lowercase().contains("filedon.") }
+                                        val supportedQualities = ep.streams
+                                            .filter { StreamExtractor.isDownloadableServer(it) }
                                             .map { it.quality }
                                             .distinct()
-                                        if (filedonQualities.size > 1) {
+                                        if (supportedQualities.size > 1) {
                                             qualityPickerEpisode = ep
                                         } else {
                                             viewModel.downloadEpisode(
                                                 context = context,
                                                 episode = ep,
-                                                preferredQuality = filedonQualities.firstOrNull()
+                                                preferredQuality = supportedQualities.firstOrNull()
                                             ) { msg ->
                                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                             }
@@ -566,7 +569,7 @@ fun AnimeDetailScreen(
     if (epForQuality != null) {
         val qualities = remember(epForQuality) {
             epForQuality.streams
-                .filter { it.url.lowercase().contains("filedon.") }
+                .filter { StreamExtractor.isDownloadableServer(it) }
                 .map { it.quality }
                 .distinct()
         }
@@ -643,7 +646,7 @@ fun AnimeDetailScreen(
         val availableQualities = remember(allEpisodesAsc) {
             val q = allEpisodesAsc
                 .flatMap { it.streams }
-                .filter { it.url.lowercase().contains("filedon.") }
+                .filter { StreamExtractor.isDownloadableServer(it) }
                 .map { it.quality }
                 .distinct()
             q.ifEmpty { listOf("720p", "480p") }
@@ -946,6 +949,7 @@ private fun EpisodeListRow(
                 modifier = Modifier.size(38.dp)
             ) {
                 when (downloadState?.status) {
+                    EpisodeDownloadManager.STATUS_QUEUED,
                     EpisodeDownloadManager.STATUS_DOWNLOADING -> {
                         if (downloadState.totalBytes > 0L) {
                             CircularProgressIndicator(

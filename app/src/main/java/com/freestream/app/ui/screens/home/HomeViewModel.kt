@@ -7,6 +7,7 @@ import com.freestream.app.data.local.WatchHistoryEntity
 import com.freestream.app.data.remote.AnimeListItem
 import com.freestream.app.data.repository.AnimeRepository
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,13 +43,17 @@ class HomeViewModel(private val repository: AnimeRepository) : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                val topDeferred = async { repository.getTopAnime(limit = 12) }
-                val ongoingDeferred = async { repository.getOngoingAnime() }
-                val todayDeferred = async { repository.getTodayAnime() }
+                val (top, ongoing, today) = coroutineScope {
+                    val topDeferred = async { repository.getTopAnime(limit = 12) }
+                    val ongoingDeferred = async { repository.getOngoingAnime() }
+                    val todayDeferred = async { repository.getTodayAnime() }
 
-                val top = topDeferred.await()
-                val ongoing = ongoingDeferred.await()
-                val today = todayDeferred.await()
+                    Triple(
+                        topDeferred.await(),
+                        ongoingDeferred.await(),
+                        todayDeferred.await()
+                    )
+                }
 
                 _uiState.update {
                     it.copy(
@@ -61,10 +66,15 @@ class HomeViewModel(private val repository: AnimeRepository) : ViewModel() {
                     )
                 }
             } catch (e: Exception) {
+                val friendlyError = if (e is java.net.UnknownHostException || e is java.net.ConnectException) {
+                    "Tidak ada koneksi internet. Buka tab Pustaka → Unduhan untuk menonton offline."
+                } else {
+                    e.localizedMessage ?: "Terjadi kesalahan koneksi"
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        error = e.localizedMessage ?: "Terjadi kesalahan koneksi"
+                        error = friendlyError
                     )
                 }
             }
