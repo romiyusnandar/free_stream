@@ -99,7 +99,11 @@ class MainActivity : ComponentActivity() {
         val repository = (application as FreeStreamApp).repository
         setContent {
             val themeMode by AppPreferences.themeModeState
-            FreeStreamTheme(themeMode = themeMode) {
+            val dynamicColorEnabled by AppPreferences.dynamicColorEnabledState
+            FreeStreamTheme(
+                themeMode = themeMode,
+                dynamicColor = dynamicColorEnabled
+            ) {
                 val updateStatus by UpdateManager.updateStatusState
                 FreeStreamRoot(
                     repository = repository,

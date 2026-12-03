@@ -31,11 +31,13 @@ object AppPreferences {
     private const val KEY_TITLE_LANGUAGE = "title_language"
     private const val KEY_PIP_ENABLED = "pip_enabled"
     private const val KEY_AUTO_NEXT_ENABLED = "auto_next_enabled"
+    private const val KEY_DYNAMIC_COLOR_ENABLED = "dynamic_color_enabled"
 
     val themeModeState = mutableStateOf(AppThemeMode.SYSTEM)
     val titleLanguageState = mutableStateOf(TitleLanguage.JAPANESE)
     val pipEnabledState = mutableStateOf(true)
     val autoNextEnabledState = mutableStateOf(true)
+    val dynamicColorEnabledState = mutableStateOf(true)
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -43,6 +45,7 @@ object AppPreferences {
         titleLanguageState.value = TitleLanguage.fromKey(prefs.getString(KEY_TITLE_LANGUAGE, TitleLanguage.JAPANESE.key))
         pipEnabledState.value = prefs.getBoolean(KEY_PIP_ENABLED, true)
         autoNextEnabledState.value = prefs.getBoolean(KEY_AUTO_NEXT_ENABLED, true)
+        dynamicColorEnabledState.value = prefs.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, true)
     }
 
     fun setThemeMode(context: Context, mode: AppThemeMode) {
@@ -71,5 +74,12 @@ object AppPreferences {
             putBoolean(KEY_AUTO_NEXT_ENABLED, enabled)
         }
         autoNextEnabledState.value = enabled
+    }
+
+    fun setDynamicColorEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_DYNAMIC_COLOR_ENABLED, enabled)
+        }
+        dynamicColorEnabledState.value = enabled
     }
 }

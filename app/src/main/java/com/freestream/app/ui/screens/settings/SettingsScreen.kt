@@ -1,6 +1,7 @@
 package com.freestream.app.ui.screens.settings
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
@@ -49,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,6 +84,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     val themeMode by AppPreferences.themeModeState
+    val dynamicColorEnabled by AppPreferences.dynamicColorEnabledState
     val titleLanguage by AppPreferences.titleLanguageState
     val isPipEnabled by AppPreferences.pipEnabledState
     val isAutoNextEnabled by AppPreferences.autoNextEnabledState
@@ -94,10 +96,8 @@ fun SettingsScreen(
     }
 
     val isCheckingUpdate = updateStatus == UpdateManager.STATUS_CHECKING
-    val indigoColor = Color(0xFF5856D6)
-    val tealColor = Color(0xFF32ADE6)
-    val purpleColor = Color(0xFFAF52DE)
-    val orangeColor = Color(0xFFFF9500)
+    val colorScheme = MaterialTheme.colorScheme
+    val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     Column(
         modifier = Modifier
@@ -147,6 +147,41 @@ fun SettingsScreen(
                 )
             }
 
+            if (supportsDynamicColor) {
+                IosInsetDivider(startPadding = 16.dp)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IosIconBadge(
+                        icon = Icons.Rounded.Palette,
+                        backgroundColor = colorScheme.primaryContainer,
+                        iconTint = colorScheme.onPrimaryContainer
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Warna Dinamis (Material You)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Ikuti palet warna wallpaper & tema sistem",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    IosSwitch(
+                        checked = dynamicColorEnabled,
+                        onCheckedChange = { AppPreferences.setDynamicColorEnabled(context, it) }
+                    )
+                }
+            }
+
             IosInsetDivider(startPadding = 16.dp)
 
             Column(
@@ -186,7 +221,8 @@ fun SettingsScreen(
             ) {
                 IosIconBadge(
                     icon = Icons.Rounded.PictureInPictureAlt,
-                    backgroundColor = purpleColor
+                    backgroundColor = colorScheme.secondaryContainer,
+                    iconTint = colorScheme.onSecondaryContainer
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -218,7 +254,8 @@ fun SettingsScreen(
             ) {
                 IosIconBadge(
                     icon = Icons.Rounded.SkipNext,
-                    backgroundColor = MaterialTheme.colorScheme.primary
+                    backgroundColor = colorScheme.primaryContainer,
+                    iconTint = colorScheme.onPrimaryContainer
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -263,7 +300,8 @@ fun SettingsScreen(
             ) {
                 IosIconBadge(
                     icon = Icons.Rounded.CleaningServices,
-                    backgroundColor = orangeColor
+                    backgroundColor = colorScheme.tertiaryContainer,
+                    iconTint = colorScheme.onTertiaryContainer
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -301,7 +339,8 @@ fun SettingsScreen(
             ) {
                 IosIconBadge(
                     icon = Icons.Rounded.SystemUpdate,
-                    backgroundColor = indigoColor
+                    backgroundColor = colorScheme.secondaryContainer,
+                    iconTint = colorScheme.onSecondaryContainer
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -338,7 +377,8 @@ fun SettingsScreen(
             ) {
                 IosIconBadge(
                     icon = Icons.Rounded.Refresh,
-                    backgroundColor = MaterialTheme.colorScheme.primary
+                    backgroundColor = colorScheme.primaryContainer,
+                    iconTint = colorScheme.onPrimaryContainer
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
@@ -406,7 +446,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "Perbarui",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
                             }
@@ -430,7 +470,8 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IosIconBadge(
                         icon = Icons.Rounded.Info,
-                        backgroundColor = tealColor
+                        backgroundColor = colorScheme.tertiaryContainer,
+                        iconTint = colorScheme.onTertiaryContainer
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(

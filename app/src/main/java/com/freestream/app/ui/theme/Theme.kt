@@ -1,11 +1,14 @@
 package com.freestream.app.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +16,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -35,6 +39,11 @@ private val AppleLightColorScheme = lightColorScheme(
     onSurface = AppleLabelLight,
     surfaceVariant = AppleSurfaceSecondaryLight,
     onSurfaceVariant = AppleSecondaryLabelLight,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = AppleSurfaceLight,
+    surfaceContainer = Color(0xFFF6F6FA),
+    surfaceContainerHigh = Color(0xFFECECF2),
+    surfaceContainerHighest = AppleSurfaceSecondaryLight,
     outline = AppleHairlineLight,
     outlineVariant = Color(0x14000000),
     error = AppleRed,
@@ -56,6 +65,11 @@ private val AppleDarkColorScheme = darkColorScheme(
     onSurface = AppleLabelDark,
     surfaceVariant = AppleSurfaceSecondaryDark,
     onSurfaceVariant = AppleSecondaryLabelDark,
+    surfaceContainerLowest = Color(0xFF0E0E10),
+    surfaceContainerLow = AppleSurfaceDark,
+    surfaceContainer = Color(0xFF222225),
+    surfaceContainerHigh = AppleSurfaceSecondaryDark,
+    surfaceContainerHighest = Color(0xFF3A3A3D),
     outline = AppleHairlineDark,
     outlineVariant = Color(0x17FFFFFF),
     error = AppleRed,
@@ -73,6 +87,7 @@ private val AppleShapes = Shapes(
 @Composable
 fun FreeStreamTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -82,7 +97,14 @@ fun FreeStreamTheme(
         AppThemeMode.DARK -> true
     }
 
-    val colorScheme = if (darkTheme) AppleDarkColorScheme else AppleLightColorScheme
+    val context = LocalContext.current
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> AppleDarkColorScheme
+        else -> AppleLightColorScheme
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

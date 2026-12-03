@@ -1,5 +1,7 @@
 package com.freestream.app.ui.components
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -44,6 +46,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,8 +55,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.freestream.app.ui.theme.AppleGreen
-import com.freestream.app.ui.theme.AppleRed
 import com.freestream.app.ui.theme.LocalIsDarkTheme
 
 data class IosTabItem(
@@ -81,7 +82,7 @@ fun IosGroupedSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
@@ -148,10 +149,23 @@ fun IosSwitch(
     val trackHeight = 31.dp
     val thumbSize = 27.dp
     val thumbPadding = 2.dp
+    val view = LocalView.current
 
     val trackColor by animateColorAsState(
-        targetValue = if (checked) AppleGreen else MaterialTheme.colorScheme.surfaceVariant,
+        targetValue = if (checked) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
         label = "iosSwitchTrackColor"
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            Color.White
+        },
+        label = "iosSwitchThumbColor"
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) trackWidth - thumbSize - thumbPadding else thumbPadding,
@@ -176,7 +190,14 @@ fun IosSwitch(
                 interactionSource = interactionSource,
                 indication = null
             ) {
-                onCheckedChange(!checked)
+                val nextChecked = !checked
+                val hapticType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    if (nextChecked) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+                } else {
+                    HapticFeedbackConstants.CLOCK_TICK
+                }
+                view.performHapticFeedback(hapticType)
+                onCheckedChange(nextChecked)
             },
         contentAlignment = Alignment.CenterStart
     ) {
@@ -186,7 +207,7 @@ fun IosSwitch(
                 .size(thumbSize)
                 .shadow(elevation = 2.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(thumbColor)
         )
     }
 }
@@ -199,8 +220,18 @@ fun IosSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
-    val trackColor = if (isDark) Color(0xFF2C2C2E) else Color(0x1F767680)
-    val thumbColor = if (isDark) Color(0xFF636366) else Color.White
+    val view = LocalView.current
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val thumbColor = if (isDark) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val selectedTextColor = if (isDark) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -245,14 +276,19 @@ fun IosSegmentedControl(
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null
-                        ) { onOptionSelected(index) },
+                        ) {
+                            if (!isSelected) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            onOptionSelected(index)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (isSelected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -278,7 +314,7 @@ fun IosAlertDialog(
         Surface(
             modifier = Modifier.width(276.dp),
             shape = RoundedCornerShape(14.dp),
-            color = if (isDark) Color(0xFF2C2C2E) else Color(0xFFF9F9F9),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 0.dp,
             shadowElevation = 8.dp
         ) {
@@ -347,7 +383,11 @@ fun IosAlertDialog(
                             text = confirmText,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isDestructiveConfirm) AppleRed else MaterialTheme.colorScheme.primary
+                            color = if (isDestructiveConfirm) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
                         )
                     }
                 }
@@ -364,56 +404,65 @@ fun IosGlassTabBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
+    val view = LocalView.current
+    val colorScheme = MaterialTheme.colorScheme
     val glassShape = CircleShape
 
     val glassFill = if (isDark) {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xD42C2C2E),
-                Color(0xBD1C1C1E)
+                colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                colorScheme.surfaceContainer.copy(alpha = 0.80f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xD9FFFFFF),
-                Color(0xC2F2F2F7)
+                colorScheme.surface.copy(alpha = 0.90f),
+                colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)
             )
         )
     }
+
+    val topGlassSheen = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isDark) 0.10f else 0.45f),
+            Color.Transparent
+        )
+    )
 
     val specularBorder = if (isDark) {
         Brush.verticalGradient(
             colors = listOf(
                 Color.White.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.14f)
+                colorScheme.primary.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.12f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.92f),
-                Color.White.copy(alpha = 0.40f),
+                Color.White.copy(alpha = 0.95f),
+                colorScheme.primary.copy(alpha = 0.16f),
                 Color.Black.copy(alpha = 0.08f)
             )
         )
     }
 
     val activePillFill = if (isDark) {
-        Color.White.copy(alpha = 0.14f)
+        colorScheme.primaryContainer.copy(alpha = 0.62f)
     } else {
-        Color.White.copy(alpha = 0.80f)
+        colorScheme.primaryContainer.copy(alpha = 0.88f)
     }
 
     val activePillBorder = if (isDark) {
-        Color.White.copy(alpha = 0.18f)
+        colorScheme.primary.copy(alpha = 0.28f)
     } else {
-        Color.White.copy(alpha = 0.95f)
+        Color.White.copy(alpha = 0.92f)
     }
 
     val shadowColor = if (isDark) {
-        Color.Black.copy(alpha = 0.55f)
+        Color.Black.copy(alpha = 0.50f)
     } else {
         Color.Black.copy(alpha = 0.14f)
     }
@@ -429,7 +478,7 @@ fun IosGlassTabBar(
                 .fillMaxWidth()
                 .height(64.dp)
                 .shadow(
-                    elevation = 18.dp,
+                    elevation = 16.dp,
                     shape = glassShape,
                     ambientColor = shadowColor,
                     spotColor = shadowColor,
@@ -437,6 +486,7 @@ fun IosGlassTabBar(
                 )
                 .clip(glassShape)
                 .background(glassFill)
+                .background(topGlassSheen)
                 .border(
                     border = BorderStroke(1.dp, specularBorder),
                     shape = glassShape
@@ -454,7 +504,7 @@ fun IosGlassTabBar(
                 label = "iosGlassPillOffset"
             )
 
-            // Sliding frosted glass pill indicator (AdSkip style)
+            // Sliding frosted glass pill indicator tinted by dynamic system theme
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
@@ -477,9 +527,9 @@ fun IosGlassTabBar(
                     val isSelected = index == safeIndex
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
+                            colorScheme.onPrimaryContainer
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            colorScheme.onSurfaceVariant
                         },
                         animationSpec = tween(durationMillis = 220),
                         label = "iosGlassTabColor"
@@ -502,7 +552,15 @@ fun IosGlassTabBar(
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null
-                            ) { onItemClick(index) },
+                            ) {
+                                val hapticType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    HapticFeedbackConstants.CONTEXT_CLICK
+                                } else {
+                                    HapticFeedbackConstants.CLOCK_TICK
+                                }
+                                view.performHapticFeedback(hapticType)
+                                onItemClick(index)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
