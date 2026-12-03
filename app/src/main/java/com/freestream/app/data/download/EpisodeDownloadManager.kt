@@ -1,13 +1,12 @@
 package com.freestream.app.data.download
 
 import android.app.DownloadManager
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.core.net.toUri
 import com.freestream.app.data.local.DownloadDao
@@ -568,97 +567,67 @@ object EpisodeDownloadManager {
     )
 
     /**
-     * Scans `Downloads/FreeStream/` (via MediaStore.Video on Android 10+ and filesystem fallback)
-     * and imports any `.mp4` / `.ts` videos that are not yet tracked in the local Room database.
+     * Imports user-selected local `.mp4` / `.ts` videos via Android's Storage Access Framework
+     * (OpenMultipleDocuments), requiring zero storage/media read permissions on all Android versions.
      */
-    suspend fun scanLocalDownloadsFolder(
+    suspend fun importLocalVideosFromUris(
         context: Context,
-        downloadDao: DownloadDao
+        downloadDao: DownloadDao,
+        uris: List<Uri>
     ): Int = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext 0
+
         val existingList = downloadDao.getAllDownloadsOnce()
         val existingFileNames = existingList.map { it.fileName.lowercase() }.toMutableSet()
         val existingUris = existingList.map { it.fileUri }.toMutableSet()
         var importedCount = 0
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val projection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.DISPLAY_NAME,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.DATE_MODIFIED,
-                MediaStore.Video.Media.RELATIVE_PATH
-            )
-            val selection = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
-            val selectionArgs = arrayOf("%FreeStream%")
+        for (uri in uris) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
 
+            var displayName = ""
+            var fileSize = 0L
             runCatching {
                 context.contentResolver.query(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null
                 )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-                    val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
-
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idCol)
-                        val name = cursor.getString(nameCol).orEmpty()
-                        val size = cursor.getLong(sizeCol).coerceAtLeast(0L)
-                        val modifiedSec = cursor.getLong(dateCol).coerceAtLeast(0L)
-                        if (name.isBlank() || size <= 0L) continue
-                        val lower = name.lowercase()
-                        if (!lower.endsWith(".mp4") && !lower.endsWith(".ts")) continue
-
-                        val contentUri = ContentUris.withAppendedId(
-                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                            id
-                        ).toString()
-
-                        if (lower in existingFileNames || contentUri in existingUris) continue
-
-                        val entity = buildScannedEntity(
-                            fileName = name,
-                            fileUri = contentUri,
-                            fileSize = size,
-                            timestampMs = if (modifiedSec > 0L) modifiedSec * 1000L else System.currentTimeMillis()
-                        )
-                        downloadDao.upsertDownload(entity)
-                        existingFileNames.add(lower)
-                        existingUris.add(contentUri)
-                        importedCount++
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) displayName = cursor.getString(nameIdx).orEmpty()
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            fileSize = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                        }
                     }
                 }
             }
-        }
 
-        // Also check direct filesystem folder (works on Android 7-9 and as secondary fallback)
-        runCatching {
-            val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "FreeStream"
-            )
-            dir.listFiles()?.forEach { file ->
-                if (!file.isFile || file.length() <= 0L) return@forEach
-                val lower = file.name.lowercase()
-                if (!lower.endsWith(".mp4") && !lower.endsWith(".ts")) return@forEach
-                val fileUri = Uri.fromFile(file).toString()
-                if (lower in existingFileNames || fileUri in existingUris) return@forEach
-
-                val entity = buildScannedEntity(
-                    fileName = file.name,
-                    fileUri = fileUri,
-                    fileSize = file.length(),
-                    timestampMs = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
-                )
-                downloadDao.upsertDownload(entity)
-                existingFileNames.add(lower)
-                existingUris.add(fileUri)
-                importedCount++
+            if (displayName.isBlank()) {
+                displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Video.mp4"
             }
+            val uriString = uri.toString()
+            val lowerName = displayName.lowercase()
+            if (lowerName in existingFileNames || uriString in existingUris) continue
+
+            val entity = buildScannedEntity(
+                fileName = displayName,
+                fileUri = uriString,
+                fileSize = fileSize,
+                timestampMs = System.currentTimeMillis()
+            )
+            downloadDao.upsertDownload(entity)
+            existingFileNames.add(lowerName)
+            existingUris.add(uriString)
+            importedCount++
         }
 
         importedCount

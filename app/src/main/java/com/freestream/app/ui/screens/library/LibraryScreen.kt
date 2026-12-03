@@ -1,8 +1,5 @@
 package com.freestream.app.ui.screens.library
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,7 +64,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.freestream.app.data.download.EpisodeDownloadManager
@@ -99,42 +95,22 @@ fun LibraryScreen(
     var selectedDownloadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingBulkDeleteItems by remember { mutableStateOf<List<DownloadedEpisodeEntity>?>(null) }
 
-    fun performScanFolder() {
-        viewModel.scanLocalDownloads(context) { found ->
-            val msg = if (found > 0) {
-                "Ditemukan $found video dari Downloads/FreeStream"
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        viewModel.importLocalVideos(context, uris) { imported ->
+            val msg = if (imported > 0) {
+                "$imported video berhasil diimpor ke Unduhan"
             } else {
-                "Tidak ada video baru di Downloads/FreeStream"
+                "Video yang dipilih sudah ada di daftar Unduhan"
             }
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
-    val mediaPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            performScanFolder()
-        } else {
-            Toast.makeText(
-                context,
-                "Izin akses video diperlukan untuk memindai Downloads/FreeStream",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    fun requestScanFolder() {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_VIDEO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
-            performScanFolder()
-        } else {
-            mediaPermissionLauncher.launch(permission)
-        }
+    fun openVideoImporter() {
+        videoPickerLauncher.launch(arrayOf("video/*"))
     }
 
     LaunchedEffect(selectedTab, downloads.size) {
@@ -337,7 +313,7 @@ fun LibraryScreen(
                             subtitle = "Unduh episode dari halaman detail anime untuk ditonton offline. File video tersimpan di Downloads/FreeStream."
                         )
                         Surface(
-                            onClick = { requestScanFolder() },
+                            onClick = { openVideoImporter() },
                             shape = RoundedCornerShape(100),
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
@@ -348,12 +324,12 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.FolderOpen,
-                                    contentDescription = "Pindai Folder",
+                                    contentDescription = "Impor Video",
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Pindai Folder Downloads/FreeStream",
+                                    text = "Impor Video dari Penyimpanan",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -410,7 +386,7 @@ fun LibraryScreen(
                                     }
 
                                     Surface(
-                                        onClick = { requestScanFolder() },
+                                        onClick = { openVideoImporter() },
                                         shape = RoundedCornerShape(100),
                                         color = MaterialTheme.colorScheme.surfaceContainerHighest
                                     ) {
@@ -421,12 +397,12 @@ fun LibraryScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.FolderOpen,
-                                                contentDescription = "Pindai folder",
+                                                contentDescription = "Impor video",
                                                 tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = "Pindai",
+                                                text = "Impor",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface

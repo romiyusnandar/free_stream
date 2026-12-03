@@ -1,6 +1,7 @@
 package com.freestream.app.ui.screens.library
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -49,10 +50,14 @@ class LibraryViewModel(private val repository: AnimeRepository) : ViewModel() {
         }
     }
 
-    fun scanLocalDownloads(context: Context, onResult: (Int) -> Unit) {
+    fun importLocalVideos(context: Context, uris: List<Uri>, onResult: (Int) -> Unit) {
         viewModelScope.launch {
-            val found = EpisodeDownloadManager.scanLocalDownloadsFolder(context, repository.downloadDao)
-            onResult(found)
+            val imported = EpisodeDownloadManager.importLocalVideosFromUris(
+                context = context,
+                downloadDao = repository.downloadDao,
+                uris = uris
+            )
+            onResult(imported)
         }
     }
 
