@@ -68,6 +68,7 @@ import com.freestream.app.ui.screens.library.LibraryScreen
 import com.freestream.app.ui.screens.library.LibraryViewModel
 import com.freestream.app.ui.screens.player.PlayerScreen
 import com.freestream.app.ui.screens.player.PlayerViewModel
+import com.freestream.app.ui.screens.settings.AboutScreen
 import com.freestream.app.ui.screens.settings.SettingsScreen
 import com.freestream.app.ui.theme.FreeStreamTheme
 import com.freestream.app.updater.UpdateManager
@@ -452,7 +453,8 @@ private fun FreeStreamRoot(
                                 availableUpdate = availableUpdate,
                                 onAutoUpdateToggled = onAutoUpdateToggled,
                                 onCheckUpdateManual = onCheckUpdateManual,
-                                onShowUpdateDialog = onShowUpdateDialog
+                                onShowUpdateDialog = onShowUpdateDialog,
+                                onAboutClick = { navController.navigate("about") }
                             )
                         }
                     }
@@ -483,6 +485,13 @@ private fun FreeStreamRoot(
                     onAnimeClick = ::navigateToDetail,
                     onGenreClick = ::navigateToGenreInExplore,
                     onEpisodeClick = ::navigateToPlayer
+                )
+            }
+
+            composable("about") {
+                AboutScreen(
+                    appVersion = appVersion,
+                    onBackClick = { navController.popBackStack() }
                 )
             }
         }

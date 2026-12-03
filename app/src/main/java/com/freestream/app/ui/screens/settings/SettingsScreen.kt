@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,12 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,11 +62,12 @@ import coil3.SingletonImageLoader
 import com.freestream.app.data.local.AppPreferences
 import com.freestream.app.data.local.AppThemeMode
 import com.freestream.app.data.local.TitleLanguage
-import com.freestream.app.ui.components.IosGroupedSection
-import com.freestream.app.ui.components.IosIconBadge
-import com.freestream.app.ui.components.IosInsetDivider
 import com.freestream.app.ui.components.IosSegmentedControl
 import com.freestream.app.ui.components.IosSwitch
+import com.freestream.app.ui.components.SettingsCardPosition
+import com.freestream.app.ui.components.SettingsCardSurface
+import com.freestream.app.ui.components.SettingsSectionGroup
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 import com.freestream.app.updater.UpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,7 +83,8 @@ fun SettingsScreen(
     availableUpdate: UpdateManager.UpdateInfo?,
     onAutoUpdateToggled: (Boolean) -> Unit,
     onCheckUpdateManual: () -> Unit,
-    onShowUpdateDialog: () -> Unit
+    onShowUpdateDialog: () -> Unit,
+    onAboutClick: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -97,38 +103,61 @@ fun SettingsScreen(
 
     val isCheckingUpdate = updateStatus == UpdateManager.STATUS_CHECKING
     val colorScheme = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
+    val pageBackground = if (isDark) colorScheme.background else colorScheme.surfaceContainer
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pageBackground)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
         Text(
             text = "Pengaturan",
             style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            color = colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
         )
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Tampilan & Preferensi Section
-        IosGroupedSection(header = "Tampilan & Preferensi") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Tampilan
+        SettingsSectionGroup(title = "Tampilan") {
+            if (supportsDynamicColor) {
+                SettingsCardSurface(
+                    position = SettingsCardPosition.TOP,
+                    onClick = { AppPreferences.setDynamicColorEnabled(context, !dynamicColorEnabled) }
+                ) {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Palette,
+                        title = "Warna dinamis",
+                        subtitle = "Sesuaikan dengan wallpaper sistem",
+                        checked = dynamicColorEnabled,
+                        onCheckedChange = { AppPreferences.setDynamicColorEnabled(context, it) }
+                    )
+                }
+            }
+
+            SettingsCardSurface(
+                position = if (supportsDynamicColor) SettingsCardPosition.MIDDLE else SettingsCardPosition.TOP,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Text(
-                    text = "Tema Aplikasi",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SettingsLeadingIcon(icon = Icons.Rounded.DarkMode)
+                    Text(
+                        text = "Tema",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSurface
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 IosSegmentedControl(
                     options = listOf("Sistem", "Terang", "Gelap"),
                     selectedIndex = when (themeMode) {
@@ -147,54 +176,23 @@ fun SettingsScreen(
                 )
             }
 
-            if (supportsDynamicColor) {
-                IosInsetDivider(startPadding = 16.dp)
-
+            SettingsCardSurface(
+                position = SettingsCardPosition.BOTTOM,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    IosIconBadge(
-                        icon = Icons.Rounded.Palette,
-                        backgroundColor = colorScheme.primaryContainer,
-                        iconTint = colorScheme.onPrimaryContainer
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Warna Dinamis (Material You)",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Ikuti palet warna wallpaper & tema sistem",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    IosSwitch(
-                        checked = dynamicColorEnabled,
-                        onCheckedChange = { AppPreferences.setDynamicColorEnabled(context, it) }
+                    SettingsLeadingIcon(icon = Icons.Rounded.Translate)
+                    Text(
+                        text = "Bahasa judul",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSurface
                     )
                 }
-            }
-
-            IosInsetDivider(startPadding = 16.dp)
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Bahasa Judul Anime",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Spacer(modifier = Modifier.height(12.dp))
                 IosSegmentedControl(
                     options = listOf("Jepang", "Inggris"),
                     selectedIndex = if (titleLanguage == TitleLanguage.JAPANESE) 0 else 1,
@@ -206,208 +204,142 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Pemutar Video Section
-        IosGroupedSection(
-            header = "Pemutar Video",
-            footer = "Picture-in-Picture dan Putar Otomatis aktif saat menggunakan Native Player."
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        // Pemutar
+        SettingsSectionGroup(title = "Pemutar") {
+            SettingsCardSurface(
+                position = SettingsCardPosition.TOP,
+                onClick = { AppPreferences.setPipEnabled(context, !isPipEnabled) }
             ) {
-                IosIconBadge(
+                SettingsSwitchRow(
                     icon = Icons.Rounded.PictureInPictureAlt,
-                    backgroundColor = colorScheme.secondaryContainer,
-                    iconTint = colorScheme.onSecondaryContainer
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Picture-in-Picture (PiP)",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Nonton di jendela kecil saat keluar aplikasi",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                IosSwitch(
+                    title = "Picture-in-Picture",
+                    subtitle = "Lanjutkan di jendela kecil saat keluar",
                     checked = isPipEnabled,
                     onCheckedChange = { AppPreferences.setPipEnabled(context, it) }
                 )
             }
 
-            IosInsetDivider()
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            SettingsCardSurface(
+                position = SettingsCardPosition.BOTTOM,
+                onClick = { AppPreferences.setAutoNextEnabled(context, !isAutoNextEnabled) }
             ) {
-                IosIconBadge(
+                SettingsSwitchRow(
                     icon = Icons.Rounded.SkipNext,
-                    backgroundColor = colorScheme.primaryContainer,
-                    iconTint = colorScheme.onPrimaryContainer
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Putar Otomatis Episode",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Lanjut otomatis ke episode berikutnya",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                IosSwitch(
+                    title = "Putar otomatis",
+                    subtitle = "Lanjut otomatis ke episode berikutnya",
                     checked = isAutoNextEnabled,
                     onCheckedChange = { AppPreferences.setAutoNextEnabled(context, it) }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Penyimpanan Section
-        IosGroupedSection(
-            header = "Penyimpanan",
-            footer = "Membersihkan cache poster, data sementara WebView/MEGA, dan sisa file APK update. Favorit & riwayat tontonan tetap aman."
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { clearAllAppCache(context) }
-                            cacheSizeBytes = withContext(Dispatchers.IO) { computeTotalCacheBytes(context) }
-                            Toast.makeText(context, "Cache berhasil dibersihkan", Toast.LENGTH_SHORT).show()
-                        }
+        // Penyimpanan
+        SettingsSectionGroup(title = "Penyimpanan") {
+            SettingsCardSurface(
+                position = SettingsCardPosition.SINGLE,
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { clearAllAppCache(context) }
+                        cacheSizeBytes = withContext(Dispatchers.IO) { computeTotalCacheBytes(context) }
+                        Toast.makeText(context, "Cache berhasil dibersihkan", Toast.LENGTH_SHORT).show()
                     }
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically
+                }
             ) {
-                IosIconBadge(
-                    icon = Icons.Rounded.CleaningServices,
-                    backgroundColor = colorScheme.tertiaryContainer,
-                    iconTint = colorScheme.onTertiaryContainer
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Hapus Cache",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Terpakai ${formatBytes(cacheSizeBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsLeadingIcon(icon = Icons.Rounded.CleaningServices)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hapus cache",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Terpakai ${formatBytes(cacheSizeBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Pembaruan Aplikasi Section (AdSkip style)
-        IosGroupedSection(
-            header = "Pembaruan Aplikasi",
-            footer = "Jika pembaruan otomatis aktif, FreeStream akan memeriksa rilis terbaru dari GitHub saat aplikasi dibuka."
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        // Pembaruan
+        SettingsSectionGroup(title = "Pembaruan") {
+            SettingsCardSurface(
+                position = SettingsCardPosition.TOP,
+                onClick = { onAutoUpdateToggled(!isAutoUpdateEnabled) }
             ) {
-                IosIconBadge(
+                SettingsSwitchRow(
                     icon = Icons.Rounded.SystemUpdate,
-                    backgroundColor = colorScheme.secondaryContainer,
-                    iconTint = colorScheme.onSecondaryContainer
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Pembaruan Otomatis",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (isAutoUpdateEnabled) {
-                            updateStatusLabel(updateStatus)
-                        } else {
-                            "Nonaktif"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                IosSwitch(
+                    title = "Pembaruan otomatis",
+                    subtitle = if (isAutoUpdateEnabled) {
+                        updateStatusLabel(updateStatus)
+                    } else {
+                        "Nonaktif"
+                    },
                     checked = isAutoUpdateEnabled,
                     onCheckedChange = onAutoUpdateToggled
                 )
             }
 
-            IosInsetDivider()
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !isCheckingUpdate, onClick = onCheckUpdateManual)
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically
+            SettingsCardSurface(
+                position = SettingsCardPosition.BOTTOM,
+                enabled = !isCheckingUpdate,
+                onClick = onCheckUpdateManual
             ) {
-                IosIconBadge(
-                    icon = Icons.Rounded.Refresh,
-                    backgroundColor = colorScheme.primaryContainer,
-                    iconTint = colorScheme.onPrimaryContainer
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = if (isCheckingUpdate) {
-                        "Memeriksa pembaruan..."
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsLeadingIcon(
+                        icon = Icons.Rounded.Refresh,
+                        tint = colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = if (isCheckingUpdate) {
+                            "Memeriksa pembaruan..."
+                        } else {
+                            "Cek pembaruan sekarang"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.primary
+                        )
                     } else {
-                        "Cek Pembaruan Sekarang"
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-                if (isCheckingUpdate) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
+                    }
                 }
             }
         }
 
-        // Manual Update Banner (only when Auto Update is OFF & newer version is found)
         AnimatedVisibility(
             visible = !isAutoUpdateEnabled && availableUpdate != null,
             enter = fadeIn() + expandVertically(),
@@ -415,30 +347,28 @@ fun SettingsScreen(
         ) {
             if (availableUpdate != null) {
                 Column {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    IosGroupedSection {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingsCardSurface(position = SettingsCardPosition.SINGLE) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IosIconBadge(
-                                icon = Icons.Rounded.Refresh,
-                                backgroundColor = MaterialTheme.colorScheme.primary
+                            SettingsLeadingIcon(
+                                icon = Icons.Rounded.SystemUpdate,
+                                tint = colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
                             Text(
-                                text = "Pembaruan v${availableUpdate.newVersion} tersedia",
+                                text = "Versi v${availableUpdate.newVersion} tersedia",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = colorScheme.primary,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable(onClick = onShowUpdateDialog)
@@ -446,8 +376,8 @@ fun SettingsScreen(
                                 Text(
                                     text = "Perbarui",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    color = colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
                         }
@@ -456,39 +386,92 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Tentang Aplikasi Section
-        IosGroupedSection(header = "Tentang Aplikasi") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        // Tentang
+        SettingsSectionGroup(title = "Tentang") {
+            SettingsCardSurface(
+                position = SettingsCardPosition.SINGLE,
+                onClick = onAboutClick
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IosIconBadge(
-                        icon = Icons.Rounded.Info,
-                        backgroundColor = colorScheme.tertiaryContainer,
-                        iconTint = colorScheme.onTertiaryContainer
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Versi Aplikasi",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsLeadingIcon(icon = Icons.Rounded.Info)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Versi aplikasi",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "v$appVersion • Info pengembang & changelog",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )
                 }
-                Text(
-                    text = "v$appVersion",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 
         Spacer(modifier = Modifier.height(110.dp))
+    }
+}
+
+@Composable
+private fun SettingsLeadingIcon(
+    icon: ImageVector,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(22.dp)
+    )
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsLeadingIcon(icon = icon)
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        IosSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 
@@ -531,7 +514,6 @@ private fun computeTotalCacheBytes(context: Context): Long {
 }
 
 private fun clearAllAppCache(context: Context) {
-    // 1. Clear Coil image cache
     runCatching {
         val loader = SingletonImageLoader.get(context)
         loader.memoryCache?.clear()
@@ -541,14 +523,12 @@ private fun clearAllAppCache(context: Context) {
         getCoilDiskCacheDir(context)?.listFiles()?.forEach { it.deleteRecursively() }
     }
 
-    // 2. Clear WebView / MEGA temporary video & IndexedDB storage
     runCatching { WebStorage.getInstance().deleteAllData() }
     runCatching { CookieManager.getInstance().removeAllCookies(null) }
     getWebViewCleanableDirs(context).forEach { dir ->
         runCatching { dir.deleteRecursively() }
     }
 
-    // 3. Clean up any leftover downloaded update APKs
     UpdateManager.cleanupOldUpdateApks(context)
 }
 
@@ -571,7 +551,7 @@ private fun updateStatusLabel(status: String): String = when (status) {
     UpdateManager.STATUS_CHECKING -> "Memeriksa pembaruan..."
     UpdateManager.STATUS_DOWNLOADING -> "Mengunduh pembaruan..."
     UpdateManager.STATUS_READY -> "Siap dipasang"
-    UpdateManager.STATUS_WAITING_PERMISSION -> "Menunggu izin instalasi aplikasi"
+    UpdateManager.STATUS_WAITING_PERMISSION -> "Menunggu izin instalasi"
     UpdateManager.STATUS_ERROR -> "Gagal memeriksa pembaruan"
     else -> "Aktif • Siap memeriksa rilis baru"
 }

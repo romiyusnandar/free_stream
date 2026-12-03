@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -72,17 +73,25 @@ fun IosGroupedSection(
     Column(modifier = modifier.fillMaxWidth()) {
         if (!header.isNullOrBlank()) {
             Text(
-                text = header.uppercase(),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 7.dp)
+                text = header,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             )
+        }
+
+        val isDark = LocalIsDarkTheme.current
+        val cardColor = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
         }
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(22.dp),
+            color = cardColor,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
@@ -97,9 +106,100 @@ fun IosGroupedSection(
                 text = footer,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
             )
         }
+    }
+}
+
+enum class SettingsCardPosition {
+    SINGLE,
+    TOP,
+    MIDDLE,
+    BOTTOM
+}
+
+@Composable
+fun SettingsSectionGroup(
+    title: String? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun SettingsCardSurface(
+    position: SettingsCardPosition = SettingsCardPosition.SINGLE,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val outer = 22.dp
+    val inner = 4.dp
+    val shape = when (position) {
+        SettingsCardPosition.SINGLE -> RoundedCornerShape(outer)
+        SettingsCardPosition.TOP -> RoundedCornerShape(
+            topStart = outer,
+            topEnd = outer,
+            bottomStart = inner,
+            bottomEnd = inner
+        )
+        SettingsCardPosition.MIDDLE -> RoundedCornerShape(inner)
+        SettingsCardPosition.BOTTOM -> RoundedCornerShape(
+            topStart = inner,
+            topEnd = inner,
+            bottomStart = outer,
+            bottomEnd = outer
+        )
+    }
+
+    val clickableMod = if (onClick != null) {
+        Modifier.clickable(enabled = enabled, onClick = onClick)
+    } else {
+        Modifier
+    }
+
+    val isDark = LocalIsDarkTheme.current
+    val cardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(clickableMod),
+        shape = shape,
+        color = cardColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content
+        )
     }
 }
 
@@ -145,35 +245,38 @@ fun IosSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val trackWidth = 51.dp
-    val trackHeight = 31.dp
-    val thumbSize = 27.dp
-    val thumbPadding = 2.dp
+    val trackWidth = 52.dp
+    val trackHeight = 32.dp
     val view = LocalView.current
+    val colorScheme = MaterialTheme.colorScheme
 
     val trackColor by animateColorAsState(
-        targetValue = if (checked) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        label = "iosSwitchTrackColor"
+        targetValue = if (checked) colorScheme.primary else colorScheme.surfaceContainerHighest,
+        label = "m3SwitchTrackColor"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) colorScheme.primary else colorScheme.outline,
+        label = "m3SwitchBorderColor"
     )
     val thumbColor by animateColorAsState(
-        targetValue = if (checked) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            Color.White
-        },
-        label = "iosSwitchThumbColor"
+        targetValue = if (checked) colorScheme.onPrimary else colorScheme.outline,
+        label = "m3SwitchThumbColor"
     )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) trackWidth - thumbSize - thumbPadding else thumbPadding,
+    val thumbSize by animateDpAsState(
+        targetValue = if (checked) 24.dp else 16.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
         ),
-        label = "iosSwitchThumbOffset"
+        label = "m3SwitchThumbSize"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) trackWidth - 24.dp - 4.dp else 8.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "m3SwitchThumbOffset"
     )
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -184,6 +287,7 @@ fun IosSwitch(
             .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
             .background(trackColor)
+            .border(width = 1.5.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 enabled = enabled,
                 role = Role.Switch,
@@ -205,7 +309,6 @@ fun IosSwitch(
             modifier = Modifier
                 .offset(x = thumbOffset)
                 .size(thumbSize)
-                .shadow(elevation = 2.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)
                 .background(thumbColor)
         )
@@ -221,25 +324,22 @@ fun IosSegmentedControl(
 ) {
     val isDark = LocalIsDarkTheme.current
     val view = LocalView.current
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val thumbColor = if (isDark) {
-        MaterialTheme.colorScheme.primaryContainer
+    val colorScheme = MaterialTheme.colorScheme
+    val trackColor = if (isDark) {
+        colorScheme.surfaceContainerLowest
     } else {
-        MaterialTheme.colorScheme.surface
+        colorScheme.surfaceContainer
     }
-    val selectedTextColor = if (isDark) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
+    val thumbColor = colorScheme.primary
+    val selectedTextColor = colorScheme.onPrimary
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(40.dp)
+            .clip(CircleShape)
             .background(trackColor)
-            .padding(2.dp)
+            .padding(3.dp)
     ) {
         val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
         val indicatorOffset by animateDpAsState(
@@ -248,7 +348,7 @@ fun IosSegmentedControl(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
             ),
-            label = "iosSegmentOffset"
+            label = "m3SegmentOffset"
         )
 
         Box(
@@ -256,12 +356,7 @@ fun IosSegmentedControl(
                 .offset(x = indicatorOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .shadow(
-                    elevation = if (isDark) 0.dp else 1.5.dp,
-                    shape = RoundedCornerShape(8.dp),
-                    clip = false
-                )
-                .clip(RoundedCornerShape(8.dp))
+                .clip(CircleShape)
                 .background(thumbColor)
         )
 
@@ -273,6 +368,7 @@ fun IosSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clip(CircleShape)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null
@@ -286,9 +382,9 @@ fun IosSegmentedControl(
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isSelected) selectedTextColor else colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -308,85 +404,74 @@ fun IosAlertDialog(
     onDismiss: () -> Unit,
     isDestructiveConfirm: Boolean = false
 ) {
-    val isDark = LocalIsDarkTheme.current
+    val colorScheme = MaterialTheme.colorScheme
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            modifier = Modifier.width(276.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = colorScheme.surfaceContainerHigh,
             tonalElevation = 0.dp,
-            shadowElevation = 8.dp
+            shadowElevation = 6.dp
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outline
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colorScheme.onSurface
                 )
-
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(24.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(onClick = onDismiss),
+                            .clip(CircleShape)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = dismissText,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.primary
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colorScheme.primary
                         )
                     }
-
+                    Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .width(0.5.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.outline)
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(onClick = onConfirm),
+                            .clip(CircleShape)
+                            .background(
+                                if (isDestructiveConfirm) {
+                                    colorScheme.errorContainer
+                                } else {
+                                    colorScheme.primaryContainer
+                                }
+                            )
+                            .clickable(onClick = onConfirm)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = confirmText,
-                            fontSize = 17.sp,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isDestructiveConfirm) {
-                                MaterialTheme.colorScheme.error
+                                colorScheme.onErrorContainer
                             } else {
-                                MaterialTheme.colorScheme.primary
+                                colorScheme.onPrimaryContainer
                             }
                         )
                     }

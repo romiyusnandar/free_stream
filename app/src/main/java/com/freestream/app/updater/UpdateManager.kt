@@ -131,10 +131,11 @@ class UpdateManager(private val context: Context) {
                 .header("User-Agent", USER_AGENT)
                 .build()
 
+            val fallbackFileName = "FreeStream-$tagName.apk"
             val apkAsset = httpClient.newCall(assetsRequest).execute().use { response ->
                 if (!response.isSuccessful) null
                 else extractApkAssetFromExpandedHtml(response.body?.string().orEmpty())
-            } ?: ("$GITHUB_WEB_DOWNLOAD_BASE/$tagName/app-release.apk" to "app-release.apk")
+            } ?: ("$GITHUB_WEB_DOWNLOAD_BASE/$tagName/$fallbackFileName" to fallbackFileName)
 
             UpdateInfo(
                 newVersion = latestVersion,
