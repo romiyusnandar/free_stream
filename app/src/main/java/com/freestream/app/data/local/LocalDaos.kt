@@ -59,6 +59,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloaded_episodes ORDER BY downloadedAt DESC")
     fun observeAllDownloads(): Flow<List<DownloadedEpisodeEntity>>
 
+    @Query("SELECT * FROM downloaded_episodes")
+    suspend fun getAllDownloadsOnce(): List<DownloadedEpisodeEntity>
+
     @Query("SELECT * FROM downloaded_episodes WHERE animeSlug = :slug ORDER BY episodeNumber ASC")
     fun observeAnimeDownloads(slug: String): Flow<List<DownloadedEpisodeEntity>>
 

@@ -1,6 +1,11 @@
 package com.freestream.app.ui.screens.library
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -61,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.freestream.app.data.download.EpisodeDownloadManager
@@ -91,6 +98,44 @@ fun LibraryScreen(
     var isDownloadSelectionMode by remember { mutableStateOf(false) }
     var selectedDownloadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingBulkDeleteItems by remember { mutableStateOf<List<DownloadedEpisodeEntity>?>(null) }
+
+    fun performScanFolder() {
+        viewModel.scanLocalDownloads(context) { found ->
+            val msg = if (found > 0) {
+                "Ditemukan $found video dari Downloads/FreeStream"
+            } else {
+                "Tidak ada video baru di Downloads/FreeStream"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            performScanFolder()
+        } else {
+            Toast.makeText(
+                context,
+                "Izin akses video diperlukan untuk memindai Downloads/FreeStream",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun requestScanFolder() {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            performScanFolder()
+        } else {
+            mediaPermissionLauncher.launch(permission)
+        }
+    }
 
     LaunchedEffect(selectedTab, downloads.size) {
         if (selectedTab != 1 || downloads.isEmpty()) {
@@ -281,11 +326,41 @@ fun LibraryScreen(
             } else if (tab == 1) {
                 // Unduhan Tab — dipisah per card anime
                 if (downloads.isEmpty()) {
-                    EmptyLibraryCard(
-                        icon = Icons.Rounded.DownloadDone,
-                        title = "Belum Ada Unduhan",
-                        subtitle = "Unduh episode dari halaman detail anime untuk ditonton offline. File .mp4 tersimpan di Downloads/FreeStream."
-                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        EmptyLibraryCard(
+                            icon = Icons.Rounded.DownloadDone,
+                            title = "Belum Ada Unduhan",
+                            subtitle = "Unduh episode dari halaman detail anime untuk ditonton offline. File video tersimpan di Downloads/FreeStream."
+                        )
+                        Surface(
+                            onClick = { requestScanFolder() },
+                            shape = RoundedCornerShape(100),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = "Pindai Folder",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Pindai Folder Downloads/FreeStream",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
                 } else {
                     val groupedDownloads = remember(downloads) {
                         downloads
@@ -302,31 +377,61 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (!isDownloadSelectionMode) {
-                                Surface(
-                                    onClick = {
-                                        isDownloadSelectionMode = true
-                                        selectedDownloadIds = emptySet()
-                                    },
-                                    shape = RoundedCornerShape(100),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Surface(
+                                        onClick = {
+                                            isDownloadSelectionMode = true
+                                            selectedDownloadIds = emptySet()
+                                        },
+                                        shape = RoundedCornerShape(100),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Checklist,
-                                            contentDescription = "Pilih unduhan",
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "Pilih",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Checklist,
+                                                contentDescription = "Pilih unduhan",
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Pilih",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = { requestScanFolder() },
+                                        shape = RoundedCornerShape(100),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOpen,
+                                                contentDescription = "Pindai folder",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Pindai",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
                                 }
 

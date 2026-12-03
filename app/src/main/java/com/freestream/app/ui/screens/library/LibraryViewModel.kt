@@ -49,6 +49,13 @@ class LibraryViewModel(private val repository: AnimeRepository) : ViewModel() {
         }
     }
 
+    fun scanLocalDownloads(context: Context, onResult: (Int) -> Unit) {
+        viewModelScope.launch {
+            val found = EpisodeDownloadManager.scanLocalDownloadsFolder(context, repository.downloadDao)
+            onResult(found)
+        }
+    }
+
     fun retryDownload(
         context: Context,
         item: DownloadedEpisodeEntity,

@@ -1,10 +1,13 @@
 package com.freestream.app.data.download
 
 import android.app.DownloadManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.core.net.toUri
 import com.freestream.app.data.local.DownloadDao
@@ -550,6 +553,144 @@ object EpisodeDownloadManager {
         }.onFailure {
             Toast.makeText(context, "Tidak ada pemutar video eksternal ditemukan", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private val scannedFileRegex = Regex(
+        """^(.+?)\s*-\s*Ep\s*([0-9]+(?:\.[0-9]+)?)\s*\(([^)]+)\)\.(mp4|ts)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Scans `Downloads/FreeStream/` (via MediaStore.Video on Android 10+ and filesystem fallback)
+     * and imports any `.mp4` / `.ts` videos that are not yet tracked in the local Room database.
+     */
+    suspend fun scanLocalDownloadsFolder(
+        context: Context,
+        downloadDao: DownloadDao
+    ): Int = withContext(Dispatchers.IO) {
+        val existingList = downloadDao.getAllDownloadsOnce()
+        val existingFileNames = existingList.map { it.fileName.lowercase() }.toMutableSet()
+        val existingUris = existingList.map { it.fileUri }.toMutableSet()
+        var importedCount = 0
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val projection = arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.SIZE,
+                MediaStore.Video.Media.DATE_MODIFIED,
+                MediaStore.Video.Media.RELATIVE_PATH
+            )
+            val selection = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
+            val selectionArgs = arrayOf("%FreeStream%")
+
+            runCatching {
+                context.contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                    val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val name = cursor.getString(nameCol).orEmpty()
+                        val size = cursor.getLong(sizeCol).coerceAtLeast(0L)
+                        val modifiedSec = cursor.getLong(dateCol).coerceAtLeast(0L)
+                        if (name.isBlank() || size <= 0L) continue
+                        val lower = name.lowercase()
+                        if (!lower.endsWith(".mp4") && !lower.endsWith(".ts")) continue
+
+                        val contentUri = ContentUris.withAppendedId(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        ).toString()
+
+                        if (lower in existingFileNames || contentUri in existingUris) continue
+
+                        val entity = buildScannedEntity(
+                            fileName = name,
+                            fileUri = contentUri,
+                            fileSize = size,
+                            timestampMs = if (modifiedSec > 0L) modifiedSec * 1000L else System.currentTimeMillis()
+                        )
+                        downloadDao.upsertDownload(entity)
+                        existingFileNames.add(lower)
+                        existingUris.add(contentUri)
+                        importedCount++
+                    }
+                }
+            }
+        }
+
+        // Also check direct filesystem folder (works on Android 7-9 and as secondary fallback)
+        runCatching {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "FreeStream"
+            )
+            dir.listFiles()?.forEach { file ->
+                if (!file.isFile || file.length() <= 0L) return@forEach
+                val lower = file.name.lowercase()
+                if (!lower.endsWith(".mp4") && !lower.endsWith(".ts")) return@forEach
+                val fileUri = Uri.fromFile(file).toString()
+                if (lower in existingFileNames || fileUri in existingUris) return@forEach
+
+                val entity = buildScannedEntity(
+                    fileName = file.name,
+                    fileUri = fileUri,
+                    fileSize = file.length(),
+                    timestampMs = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+                downloadDao.upsertDownload(entity)
+                existingFileNames.add(lower)
+                existingUris.add(fileUri)
+                importedCount++
+            }
+        }
+
+        importedCount
+    }
+
+    private fun buildScannedEntity(
+        fileName: String,
+        fileUri: String,
+        fileSize: Long,
+        timestampMs: Long
+    ): DownloadedEpisodeEntity {
+        val match = scannedFileRegex.find(fileName)
+        val animeTitle = match?.groupValues?.getOrNull(1)?.trim()?.ifBlank { "Unduhan Lokal" }
+            ?: fileName.substringBeforeLast('.')
+        val epNum = match?.groupValues?.getOrNull(2)?.toDoubleOrNull() ?: 1.0
+        val quality = match?.groupValues?.getOrNull(3)?.trim()?.ifBlank { "Lokal" } ?: "Lokal"
+        val slug = animeTitle.lowercase()
+            .replace(Regex("""[^a-z0-9]+"""), "-")
+            .trim('-')
+            .ifBlank { "local-downloads" }
+        val episodeId = "local_${fileName.lowercase().hashCode()}"
+
+        return DownloadedEpisodeEntity(
+            episodeId = episodeId,
+            animeSlug = slug,
+            animeTitle = animeTitle,
+            animePoster = "",
+            episodeNumber = epNum,
+            episodeTitle = "Episode ${if (epNum % 1.0 == 0.0) epNum.toInt() else epNum}",
+            quality = quality,
+            fileName = fileName,
+            fileUri = fileUri,
+            systemDownloadId = -3L,
+            status = STATUS_COMPLETED,
+            downloadedBytes = fileSize,
+            totalBytes = fileSize,
+            downloadedAt = timestampMs,
+            errorMessage = ""
+        )
     }
 
     fun isLocalFileAccessible(context: Context, uriString: String): Boolean {
