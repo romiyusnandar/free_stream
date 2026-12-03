@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -104,6 +106,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -267,7 +270,7 @@ fun PlayerScreen(
                     webCustomView = null
                     webCustomViewCallback = null
                     activity?.let { act ->
-                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
                             show(WindowInsetsCompat.Type.systemBars())
                         }
@@ -414,7 +417,7 @@ fun PlayerScreen(
             onPipEligibleChanged(false)
             webCustomViewCallback?.onCustomViewHidden()
             activity?.let { act ->
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
                     show(WindowInsetsCompat.Type.systemBars())
                 }
@@ -427,7 +430,7 @@ fun PlayerScreen(
             act.requestedOrientation = if (enabled) {
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             } else {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
             WindowCompat.getInsetsController(act.window, act.window.decorView).apply {
                 if (enabled) {
@@ -496,7 +499,7 @@ fun PlayerScreen(
         val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
         val navBarBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
 
-        val fullVideoHeight = fullWidth * (9f / 16f)
+        val fullVideoHeight = (fullWidth * (9f / 16f)).coerceAtMost(fullHeight * 0.62f)
         val miniBarHeight = 74.dp
         val miniBarBottomMargin = (if (hasBottomTabBar) 86.dp else 16.dp) + navBarBottom
         val miniBarTop = (fullHeight - miniBarBottomMargin - miniBarHeight).coerceAtLeast(statusBarTop)
@@ -1662,6 +1665,23 @@ private fun NativeExoPlayerView(
     showControls: Boolean,
     onToggleFullscreen: () -> Unit
 ) {
+    val orientation = LocalConfiguration.current.orientation
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+    // Re-bind TextureView surface after orientation / fullscreen layout transitions
+    // to prevent the black-screen-with-audio bug on Android devices.
+    LaunchedEffect(isFullscreen, orientation, exoPlayer, playerViewRef) {
+        val pv = playerViewRef ?: return@LaunchedEffect
+        delay(80L)
+        val tv = pv.videoSurfaceView as? TextureView
+        if (tv != null && tv.isAvailable) {
+            exoPlayer.setVideoTextureView(tv)
+        } else {
+            pv.player = null
+            pv.player = exoPlayer
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
@@ -1674,9 +1694,11 @@ private fun NativeExoPlayerView(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    playerViewRef = this
                 }
             },
             update = { view ->
+                playerViewRef = view
                 if (view.player != exoPlayer) {
                     view.player = exoPlayer
                 }

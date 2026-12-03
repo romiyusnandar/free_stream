@@ -209,6 +209,13 @@ object EpisodeDownloadManager {
         val fileName = "$safeAnimeTitle - Ep ${episode.formattedNumber} ($safeQuality).mp4"
 
         return@withContext runCatching {
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                val targetDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "FreeStream"
+                )
+                if (!targetDir.exists()) targetDir.mkdirs()
+            }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val request = DownloadManager.Request(resolved.url.toUri())
                 .setTitle("${anime.displayTitle} • Ep ${episode.formattedNumber}")

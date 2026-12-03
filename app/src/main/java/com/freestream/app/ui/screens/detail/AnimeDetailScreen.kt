@@ -1,6 +1,11 @@
 package com.freestream.app.ui.screens.detail
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.freestream.app.data.download.EpisodeDownloadManager
@@ -100,6 +106,63 @@ fun AnimeDetailScreen(
     var showBatchSheet by remember { mutableStateOf(false) }
     var qualityPickerEpisode by remember { mutableStateOf<EpisodeSummary?>(null) }
     var deleteDownloadTarget by remember { mutableStateOf<DownloadedEpisodeEntity?>(null) }
+    var pendingDownloadAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var hasPromptedNotificationPermission by remember { mutableStateOf(false) }
+
+    val downloadPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val action = pendingDownloadAction
+        pendingDownloadAction = null
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            val storageGranted = result[Manifest.permission.WRITE_EXTERNAL_STORAGE] == true ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) == PackageManager.PERMISSION_GRANTED
+            if (storageGranted) {
+                action?.invoke()
+            } else {
+                Toast.makeText(
+                    context,
+                    "Izin penyimpanan diperlukan untuk menyimpan video ke Downloads/FreeStream",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            // Android 13+: notification permission is optional; proceed with download either way
+            action?.invoke()
+        }
+    }
+
+    fun runWithDownloadPermissions(action: () -> Unit) {
+        val permissionsToRequest = buildList {
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !hasPromptedNotificationPermission &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                hasPromptedNotificationPermission = true
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (permissionsToRequest.isEmpty()) {
+            action()
+        } else {
+            pendingDownloadAction = action
+            downloadPermissionLauncher.launch(permissionsToRequest.toTypedArray())
+        }
+    }
 
     val hasActiveDownloads = downloadsByEpisodeId.values.any {
         it.status == EpisodeDownloadManager.STATUS_DOWNLOADING ||
@@ -487,12 +550,14 @@ fun AnimeDetailScreen(
                                         if (supportedQualities.size > 1) {
                                             qualityPickerEpisode = ep
                                         } else {
-                                            viewModel.downloadEpisode(
-                                                context = context,
-                                                episode = ep,
-                                                preferredQuality = supportedQualities.firstOrNull()
-                                            ) { msg ->
-                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            runWithDownloadPermissions {
+                                                viewModel.downloadEpisode(
+                                                    context = context,
+                                                    episode = ep,
+                                                    preferredQuality = supportedQualities.firstOrNull()
+                                                ) { msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
                                             }
                                         }
                                     }
@@ -600,12 +665,14 @@ fun AnimeDetailScreen(
                     Surface(
                         onClick = {
                             qualityPickerEpisode = null
-                            viewModel.downloadEpisode(
-                                context = context,
-                                episode = epForQuality,
-                                preferredQuality = quality
-                            ) { msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            runWithDownloadPermissions {
+                                viewModel.downloadEpisode(
+                                    context = context,
+                                    episode = epForQuality,
+                                    preferredQuality = quality
+                                ) { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
@@ -790,17 +857,19 @@ fun AnimeDetailScreen(
                     onClick = {
                         val chosen = allEpisodesAsc.filter { it.id in selectedIds }
                         showBatchSheet = false
-                        Toast.makeText(
-                            context,
-                            "Menyiapkan ${chosen.size} episode ($selectedQuality)...",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        viewModel.downloadBatch(
-                            context = context,
-                            episodes = chosen,
-                            preferredQuality = selectedQuality
-                        ) { msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        runWithDownloadPermissions {
+                            Toast.makeText(
+                                context,
+                                "Menyiapkan ${chosen.size} episode ($selectedQuality)...",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            viewModel.downloadBatch(
+                                context = context,
+                                episodes = chosen,
+                                preferredQuality = selectedQuality
+                            ) { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
                         }
                     },
                     enabled = selectedIds.isNotEmpty() && !isQueueingDownload,
