@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,26 +43,38 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.freestream.app.data.local.WatchHistoryEntity
 import com.freestream.app.data.remote.AnimeListItem
 import com.freestream.app.ui.theme.AppleGold
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 
 @Composable
 fun SectionHeader(
     title: String,
     subtitle: String? = null,
+    actionLabel: String = "Lihat Semua",
     onSeeAllClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val pillBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -82,24 +95,33 @@ fun SectionHeader(
             }
         }
         if (onSeeAllClick != null) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(100))
-                    .clickable(onClick = onSeeAllClick)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                onClick = onSeeAllClick,
+                shape = CircleShape,
+                color = pillBg,
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = if (isDark) Color.White.copy(alpha = 0.12f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                )
             ) {
-                Text(
-                    text = "Lihat Semua",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -110,18 +132,40 @@ fun AnimePosterCard(
     anime: AnimeListItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 132.dp
+    width: Dp? = 132.dp
 ) {
+    val widthMod = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
+    val metaText = listOfNotNull(
+        anime.type.takeIf { it.isNotBlank() },
+        anime.broadcastDay.takeIf { it.isNotBlank() && !it.equals("Random", ignoreCase = true) }
+            ?: anime.status.takeIf { it.isNotBlank() }
+    ).joinToString(" • ")
+
+    val styledTitle = buildAnnotatedString {
+        val raw = anime.displayTitle.trim()
+        val firstSpace = raw.indexOf(' ')
+        if (firstSpace > 0) {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                append(raw.substring(0, firstSpace))
+            }
+            withStyle(SpanStyle(fontWeight = FontWeight.Normal)) {
+                append(raw.substring(firstSpace))
+            }
+        } else {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                append(raw)
+            }
+        }
+    }
+
     Column(
-        modifier = modifier
-            .width(width)
-            .clickable(onClick = onClick)
+        modifier = widthMod.clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             AsyncImage(
@@ -131,7 +175,7 @@ fun AnimePosterCard(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Always-on cinematic dark-to-transparent bottom fade on the thumbnail itself
+            // Cinematic dark-to-transparent bottom fade on the thumbnail
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -139,25 +183,45 @@ fun AnimePosterCard(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0.00f to Color.Transparent,
-                                0.52f to Color.Transparent,
-                                0.78f to Color.Black.copy(alpha = 0.34f),
-                                1.00f to Color.Black.copy(alpha = 0.78f)
+                                0.50f to Color.Transparent,
+                                0.78f to Color.Black.copy(alpha = 0.38f),
+                                1.00f to Color.Black.copy(alpha = 0.82f)
                             )
                         )
                     )
             )
 
-            // Rating glass pill (top-left)
+            // Flush top-left "New" ribbon tinted by primary (auto-follows Material You)
+            if (anime.isNewEpisode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .clip(RoundedCornerShape(bottomEnd = 10.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "New",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
+
+            // Top-right rating pill
             if (anime.rating.isNotBlank() && anime.rating != "N/A") {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(100))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                        .align(Alignment.TopEnd)
+                        .padding(top = 5.dp, end = 5.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Star,
@@ -167,55 +231,64 @@ fun AnimePosterCard(
                     )
                     Text(
                         text = anime.rating,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
 
-            // "BARU" pill badge if new episode
-            if (anime.isNewEpisode) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(100))
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "BARU",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            // Episode count sitting cleanly over the bottom thumbnail gradient
+            // Bottom-left episode label over the gradient
             if (anime.totalEpisodes.isNotBlank() && anime.totalEpisodes != "N/A") {
                 Text(
-                    text = "${anime.totalEpisodes} Ep",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.94f),
+                    text = "Eps ${anime.totalEpisodes}",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = Color.White,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+
+        if (metaText.isNotBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 1.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tv,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+        }
 
         Text(
-            text = anime.displayTitle,
-            style = MaterialTheme.typography.titleSmall,
+            text = styledTitle,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier.padding(horizontal = 1.dp)
         )
     }
 }

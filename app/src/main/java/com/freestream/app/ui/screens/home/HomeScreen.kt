@@ -99,7 +99,7 @@ fun HomeScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 110.dp),
-                    verticalArrangement = Arrangement.spacedBy(26.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     // Apple TV+ style large header
                     item {
@@ -163,79 +163,89 @@ fun HomeScreen(
                         }
                     }
 
-                    // Tayang Hari Ini
+                    // Tayang Hari Ini (3-column vertical grid)
                     if (uiState.todayAnime.isNotEmpty()) {
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(
-                                    title = "Tayang Hari Ini",
-                                    subtitle = if (uiState.todayDay.isNotBlank()) "Jadwal ${uiState.todayDay}" else null,
-                                    onSeeAllClick = onExploreClick
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(uiState.todayAnime, key = { "today_${it.slug}" }) { anime ->
-                                        AnimePosterCard(
-                                            anime = anime,
-                                            onClick = { onAnimeClick(anime.slug) }
-                                        )
-                                    }
-                                }
-                            }
+                            SectionHeader(
+                                title = "Tayang Hari Ini",
+                                subtitle = if (uiState.todayDay.isNotBlank()) "Jadwal ${uiState.todayDay}" else null,
+                                actionLabel = "Lihat Jadwal",
+                                onSeeAllClick = onExploreClick
+                            )
+                        }
+                        val todayRows = uiState.todayAnime.chunked(3)
+                        items(todayRows.size, key = { "today_row_$it" }) { rowIdx ->
+                            AnimeThreeColumnRow(
+                                rowItems = todayRows[rowIdx],
+                                onAnimeClick = onAnimeClick
+                            )
                         }
                     }
 
-                    // Sedang Tayang (Ongoing)
+                    // Sedang Tayang (Ongoing — 3-column vertical grid)
                     if (uiState.ongoingAnime.isNotEmpty()) {
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(
-                                    title = "Sedang Tayang",
-                                    subtitle = "Episode terbaru minggu ini",
-                                    onSeeAllClick = onExploreClick
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(uiState.ongoingAnime, key = { "ongoing_${it.slug}" }) { anime ->
-                                        AnimePosterCard(
-                                            anime = anime,
-                                            onClick = { onAnimeClick(anime.slug) }
-                                        )
-                                    }
-                                }
-                            }
+                            SectionHeader(
+                                title = "Sedang Tayang",
+                                subtitle = "Episode terbaru minggu ini",
+                                actionLabel = "Lihat Semua",
+                                onSeeAllClick = onExploreClick
+                            )
+                        }
+                        val ongoingRows = uiState.ongoingAnime.chunked(3)
+                        items(ongoingRows.size, key = { "ongoing_row_$it" }) { rowIdx ->
+                            AnimeThreeColumnRow(
+                                rowItems = ongoingRows[rowIdx],
+                                onAnimeClick = onAnimeClick
+                            )
                         }
                     }
 
-                    // Top Anime
+                    // Top Anime (3-column vertical grid)
                     if (uiState.topAnime.isNotEmpty()) {
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(
-                                    title = "Top Anime",
-                                    subtitle = "Rating tertinggi di Aniverse",
-                                    onSeeAllClick = onExploreClick
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(uiState.topAnime, key = { "top_${it.slug}" }) { anime ->
-                                        AnimePosterCard(
-                                            anime = anime,
-                                            onClick = { onAnimeClick(anime.slug) }
-                                        )
-                                    }
-                                }
-                            }
+                            SectionHeader(
+                                title = "Top Anime",
+                                subtitle = "Rating tertinggi di Aniverse",
+                                actionLabel = "Lihat Semua",
+                                onSeeAllClick = onExploreClick
+                            )
+                        }
+                        val topRows = uiState.topAnime.chunked(3)
+                        items(topRows.size, key = { "top_row_$it" }) { rowIdx ->
+                            AnimeThreeColumnRow(
+                                rowItems = topRows[rowIdx],
+                                onAnimeClick = onAnimeClick
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AnimeThreeColumnRow(
+    rowItems: List<AnimeListItem>,
+    onAnimeClick: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        rowItems.forEach { anime ->
+            AnimePosterCard(
+                anime = anime,
+                onClick = { onAnimeClick(anime.slug) },
+                width = null,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        repeat((3 - rowItems.size).coerceAtLeast(0)) {
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

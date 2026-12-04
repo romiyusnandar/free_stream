@@ -274,16 +274,16 @@ fun ExploreScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
+                        start = 16.dp,
+                        end = 16.dp,
                         top = 8.dp,
                         bottom = 110.dp
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(12) {
-                        ShimmerBox(modifier = Modifier.height(175.dp), cornerRadius = 16.dp)
+                        ShimmerBox(modifier = Modifier.height(175.dp), cornerRadius = 12.dp)
                     }
                 }
             }
@@ -312,12 +312,12 @@ fun ExploreScreen(
                     state = gridState,
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
+                        start = 16.dp,
+                        end = 16.dp,
                         top = 8.dp,
                         bottom = 110.dp
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -325,7 +325,7 @@ fun ExploreScreen(
                         AnimePosterCard(
                             anime = anime,
                             onClick = { onAnimeClick(anime.slug) },
-                            width = 140.dp
+                            width = null
                         )
                     }
 
