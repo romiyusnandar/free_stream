@@ -234,7 +234,7 @@ fun HomeScreen(
                         item {
                             SectionHeader(
                                 title = "Top Anime",
-                                subtitle = "Rating tertinggi di Aniverse",
+                                subtitle = "Anime dengan rating tertinggi",
                                 actionLabel = "Lihat Semua",
                                 onSeeAllClick = onExploreClick
                             )
