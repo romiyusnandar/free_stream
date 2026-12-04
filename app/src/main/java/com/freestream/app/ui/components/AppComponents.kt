@@ -2,12 +2,17 @@ package com.freestream.app.ui.components
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -491,65 +496,38 @@ fun IosGlassTabBar(
     val isDark = LocalIsDarkTheme.current
     val view = LocalView.current
     val colorScheme = MaterialTheme.colorScheme
-    val glassShape = CircleShape
+    val capsuleShape = CircleShape
 
-    val glassFill = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                colorScheme.surfaceContainer.copy(alpha = 0.80f)
-            )
-        )
+    // Clean matte floating capsule matching reference style, synced with Material You system palette
+    val containerColor = if (isDark) {
+        colorScheme.surfaceContainerLow
     } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                colorScheme.surface.copy(alpha = 0.90f),
-                colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)
-            )
-        )
+        colorScheme.surfaceContainerLowest
     }
 
-    val topGlassSheen = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (isDark) 0.10f else 0.45f),
-            Color.Transparent
-        )
-    )
-
-    val specularBorder = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.28f),
-                colorScheme.primary.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.12f)
-            )
-        )
+    val containerBorderColor = if (isDark) {
+        Color.White.copy(alpha = 0.14f)
     } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.95f),
-                colorScheme.primary.copy(alpha = 0.16f),
-                Color.Black.copy(alpha = 0.08f)
-            )
-        )
+        colorScheme.outlineVariant.copy(alpha = 0.72f)
     }
 
-    val activePillFill = if (isDark) {
-        colorScheme.primaryContainer.copy(alpha = 0.62f)
+    val activePillColor = if (isDark) {
+        colorScheme.surfaceContainerHighest
     } else {
-        colorScheme.primaryContainer.copy(alpha = 0.88f)
+        colorScheme.secondaryContainer
     }
 
-    val activePillBorder = if (isDark) {
-        colorScheme.primary.copy(alpha = 0.28f)
+    val activeContentColor = colorScheme.primary
+    val inactiveContentColor = if (isDark) {
+        colorScheme.onSurface.copy(alpha = 0.88f)
     } else {
-        Color.White.copy(alpha = 0.92f)
+        colorScheme.onSurfaceVariant
     }
 
     val shadowColor = if (isDark) {
-        Color.Black.copy(alpha = 0.50f)
+        Color.Black.copy(alpha = 0.55f)
     } else {
-        Color.Black.copy(alpha = 0.14f)
+        Color.Black.copy(alpha = 0.12f)
     }
 
     Box(
@@ -563,18 +541,18 @@ fun IosGlassTabBar(
                 .fillMaxWidth()
                 .height(64.dp)
                 .shadow(
-                    elevation = 16.dp,
-                    shape = glassShape,
+                    elevation = 14.dp,
+                    shape = capsuleShape,
                     ambientColor = shadowColor,
                     spotColor = shadowColor,
                     clip = false
                 )
-                .clip(glassShape)
-                .background(glassFill)
-                .background(topGlassSheen)
+                .clip(capsuleShape)
+                .background(containerColor)
                 .border(
-                    border = BorderStroke(1.dp, specularBorder),
-                    shape = glassShape
+                    width = 1.dp,
+                    color = containerBorderColor,
+                    shape = capsuleShape
                 )
                 .padding(5.dp)
         ) {
@@ -583,25 +561,20 @@ fun IosGlassTabBar(
             val indicatorOffset by animateDpAsState(
                 targetValue = tabWidth * safeIndex,
                 animationSpec = spring(
-                    dampingRatio = 0.78f,
+                    dampingRatio = 0.80f,
                     stiffness = Spring.StiffnessMediumLow
                 ),
-                label = "iosGlassPillOffset"
+                label = "navCapsulePillOffset"
             )
 
-            // Sliding frosted glass pill indicator tinted by dynamic system theme
+            // Sliding active pill capsule
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
                     .width(tabWidth)
                     .fillMaxHeight()
-                    .clip(glassShape)
-                    .background(activePillFill)
-                    .border(
-                        width = 0.75.dp,
-                        color = activePillBorder,
-                        shape = glassShape
-                    )
+                    .clip(capsuleShape)
+                    .background(activePillColor)
             )
 
             Row(
@@ -611,21 +584,17 @@ fun IosGlassTabBar(
                 items.forEachIndexed { index, item ->
                     val isSelected = index == safeIndex
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            colorScheme.onPrimaryContainer
-                        } else {
-                            colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = tween(durationMillis = 220),
-                        label = "iosGlassTabColor"
+                        targetValue = if (isSelected) activeContentColor else inactiveContentColor,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "navCapsuleTabColor"
                     )
                     val itemScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.0f else 0.94f,
+                        targetValue = if (isSelected) 1.0f else 0.96f,
                         animationSpec = spring(
-                            dampingRatio = 0.8f,
+                            dampingRatio = 0.82f,
                             stiffness = Spring.StiffnessMediumLow
                         ),
-                        label = "iosGlassTabScale"
+                        label = "navCapsuleTabScale"
                     )
                     val interactionSource = remember { MutableInteractionSource() }
 
@@ -633,7 +602,7 @@ fun IosGlassTabBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(glassShape)
+                            .clip(capsuleShape)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null
@@ -657,16 +626,25 @@ fun IosGlassTabBar(
                                 imageVector = item.icon,
                                 contentDescription = item.label,
                                 tint = contentColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(if (isSelected) 22.dp else 24.dp)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = contentColor,
-                                maxLines = 1
-                            )
+                            AnimatedVisibility(
+                                visible = isSelected,
+                                enter = fadeIn(tween(160)) + expandVertically(tween(180)),
+                                exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
