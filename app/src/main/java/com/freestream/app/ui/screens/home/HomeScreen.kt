@@ -53,6 +53,7 @@ import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.SectionHeader
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,12 +67,19 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
 
+    val isDark = LocalIsDarkTheme.current
+    val pageBackground = if (isDark) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+
     PullToRefreshBox(
         isRefreshing = uiState.isLoading && uiState.featuredAnime.isNotEmpty(),
         onRefresh = { viewModel.loadHomeData() },
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pageBackground)
     ) {
         when {
             uiState.isLoading && uiState.featuredAnime.isEmpty() -> {

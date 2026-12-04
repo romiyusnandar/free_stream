@@ -123,17 +123,28 @@ fun AnimePosterCard(
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(
-                    width = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(16.dp)
-                )
         ) {
             AsyncImage(
                 model = anime.poster,
                 contentDescription = anime.displayTitle,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
+            )
+
+            // Always-on cinematic dark-to-transparent bottom fade on the thumbnail itself
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.52f to Color.Transparent,
+                                0.78f to Color.Black.copy(alpha = 0.34f),
+                                1.00f to Color.Black.copy(alpha = 0.78f)
+                            )
+                        )
+                    )
             )
 
             // Rating glass pill (top-left)
@@ -182,25 +193,17 @@ fun AnimePosterCard(
                 }
             }
 
-            // Bottom subtle gradient for episode count
+            // Episode count sitting cleanly over the bottom thumbnail gradient
             if (anime.totalEpisodes.isNotBlank() && anime.totalEpisodes != "N/A") {
-                Box(
+                Text(
+                    text = "${anime.totalEpisodes} Ep",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.94f),
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
-                            )
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "${anime.totalEpisodes} Ep",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-                }
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                )
             }
         }
 
@@ -223,18 +226,31 @@ fun ContinueWatchingCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = com.freestream.app.ui.theme.LocalIsDarkTheme.current
+    val cardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+    val bottomShadeBrush = cardBottomShadeBrush(isDark)
+
     Surface(
         onClick = onClick,
         modifier = modifier.width(236.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(22.dp),
+        color = cardColor
     ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(bottomShadeBrush)
+            )
+            Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             Box(
                 modifier = Modifier
                     .width(56.dp)
@@ -305,6 +321,7 @@ fun ContinueWatchingCard(
                     }
                 }
             }
+        }
         }
     }
 }
