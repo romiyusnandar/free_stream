@@ -35,11 +35,18 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +77,7 @@ private data class ReleaseChangelog(
     val isFromRemote: Boolean
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
     appVersion: String,
@@ -79,6 +87,8 @@ fun AboutScreen(
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val pageBackground = if (isDark) colorScheme.background else colorScheme.surfaceContainer
+    val collapsedBarColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var changelog by remember { mutableStateOf<ReleaseChangelog?>(null) }
     var isLoadingChangelog by remember { mutableStateOf(true) }
@@ -94,39 +104,50 @@ fun AboutScreen(
         isLoadingChangelog = false
     }
 
-    Column(
+    Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Minimalist Android Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBackClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Kembali",
-                    tint = colorScheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "Tentang Aplikasi",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colorScheme.onSurface
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = pageBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    val collapsedFraction = scrollBehavior.state.collapsedFraction
+                    Text(
+                        text = "Tentang Aplikasi",
+                        style = if (collapsedFraction > 0.5f) {
+                            MaterialTheme.typography.titleLarge
+                        } else {
+                            MaterialTheme.typography.displaySmall
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = colorScheme.onSurface
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = pageBackground,
+                    scrolledContainerColor = collapsedBarColor,
+                    titleContentColor = colorScheme.onBackground
+                ),
+                scrollBehavior = scrollBehavior
             )
         }
-
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {

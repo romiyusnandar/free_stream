@@ -40,12 +40,18 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,6 +86,7 @@ import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
@@ -139,36 +146,63 @@ fun LibraryScreen(
     }
 
     val isDark = LocalIsDarkTheme.current
+    val colorScheme = MaterialTheme.colorScheme
     val pageBackground = if (isDark) {
-        MaterialTheme.colorScheme.background
+        colorScheme.background
     } else {
-        MaterialTheme.colorScheme.surfaceContainer
+        colorScheme.surfaceContainer
     }
+    val collapsedBarColor = if (isDark) {
+        colorScheme.surfaceContainerHigh
+    } else {
+        colorScheme.surfaceContainerLowest
+    }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Column(
+    Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageBackground)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) {
-        // iOS Large Title Header (AdSkip StatsTabContent style — fixed consistent spacing)
-        Text(
-            text = "Pustaka",
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = pageBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    val collapsedFraction = scrollBehavior.state.collapsedFraction
+                    Text(
+                        text = "Pustaka",
+                        style = if (collapsedFraction > 0.5f) {
+                            MaterialTheme.typography.titleLarge
+                        } else {
+                            MaterialTheme.typography.displaySmall
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = pageBackground,
+                    scrolledContainerColor = collapsedBarColor,
+                    titleContentColor = colorScheme.onBackground
+                ),
+                scrollBehavior = scrollBehavior
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "Riwayat tontonan, unduhan offline, dan anime favorit tersimpan lokal di perangkatmu.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = "Riwayat tontonan, unduhan offline, dan anime favorit tersimpan lokal di perangkatmu.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
         IosSegmentedControl(
             options = listOf("Riwayat", "Unduhan", "Favorit"),
@@ -906,6 +940,7 @@ fun LibraryScreen(
         }
 
         Spacer(modifier = Modifier.height(104.dp))
+        }
     }
 
     if (showClearHistoryDialog) {

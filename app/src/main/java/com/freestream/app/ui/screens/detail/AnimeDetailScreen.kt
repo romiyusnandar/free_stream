@@ -28,6 +28,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -191,6 +196,22 @@ fun AnimeDetailScreen(
         MaterialTheme.colorScheme.surfaceContainerLowest
     }
 
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val collapseStartPx = with(density) { 210.dp.toPx() }
+    val collapseEndPx = with(density) { 330.dp.toPx() }
+    val collapseFraction by remember(collapseStartPx, collapseEndPx) {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex > 0 -> 1f
+                else -> {
+                    val offset = listState.firstVisibleItemScrollOffset.toFloat()
+                    ((offset - collapseStartPx) / (collapseEndPx - collapseStartPx)).coerceIn(0f, 1f)
+                }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -240,6 +261,7 @@ fun AnimeDetailScreen(
                 }
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -641,22 +663,58 @@ fun AnimeDetailScreen(
             }
         }
 
-        // Translucent Apple-style floating back button
-        IconButton(
-            onClick = onBackClick,
+        // Pinned collapsing top bar: transparent floating back on hero -> solid pinned bar with 1-line title on scroll
+        val activeAnimeTitle = uiState.anime?.displayTitle.orEmpty()
+        val backIconTint = lerpColor(
+            Color.White,
+            MaterialTheme.colorScheme.onSurface,
+            collapseFraction
+        )
+        Box(
             modifier = Modifier
-                .align(Alignment.TopStart)
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(surfaceCardColor.copy(alpha = collapseFraction))
                 .statusBarsPadding()
-                .padding(14.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.52f))
+                .height(64.dp)
+                .padding(horizontal = 12.dp)
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Kembali",
-                tint = Color.White
-            )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.52f * (1f - collapseFraction)))
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = backIconTint
+                    )
+                }
+
+                if (activeAnimeTitle.isNotBlank()) {
+                    Text(
+                        text = activeAnimeTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                            .graphicsLayer {
+                                alpha = collapseFraction
+                                translationY = (1f - collapseFraction) * 18f
+                            }
+                    )
+                }
+            }
         }
     }
 

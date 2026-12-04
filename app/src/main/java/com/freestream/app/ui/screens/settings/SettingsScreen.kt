@@ -40,10 +40,17 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +82,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     appVersion: String,
@@ -105,24 +113,47 @@ fun SettingsScreen(
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
     val pageBackground = if (isDark) colorScheme.background else colorScheme.surfaceContainer
+    val collapsedBarColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Column(
+    Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageBackground)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp)
-    ) {
-        Text(
-            text = "Pengaturan",
-            style = MaterialTheme.typography.displaySmall,
-            color = colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = pageBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    val collapsedFraction = scrollBehavior.state.collapsedFraction
+                    Text(
+                        text = "Pengaturan",
+                        style = if (collapsedFraction > 0.5f) {
+                            MaterialTheme.typography.titleLarge
+                        } else {
+                            MaterialTheme.typography.displaySmall
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = pageBackground,
+                    scrolledContainerColor = collapsedBarColor,
+                    titleContentColor = colorScheme.onBackground
+                ),
+                scrollBehavior = scrollBehavior
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
 
         // Tampilan
         SettingsSectionGroup(title = "Tampilan") {
@@ -423,6 +454,7 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(110.dp))
+        }
     }
 }
 
