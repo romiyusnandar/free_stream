@@ -23,6 +23,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -35,6 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +71,9 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
+    var expandToday by rememberSaveable { mutableStateOf(false) }
+    var expandOngoing by rememberSaveable { mutableStateOf(false) }
+    val initialMaxItems = 12 // 4 rows x 3 columns
 
     val isDark = LocalIsDarkTheme.current
     val pageBackground = if (isDark) {
@@ -163,7 +171,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Tayang Hari Ini (3-column vertical grid)
+                    // Tayang Hari Ini (3-column vertical grid, max 4 rows initially)
                     if (uiState.todayAnime.isNotEmpty()) {
                         item {
                             SectionHeader(
@@ -173,16 +181,26 @@ fun HomeScreen(
                                 onSeeAllClick = onExploreClick
                             )
                         }
-                        val todayRows = uiState.todayAnime.chunked(3)
+                        val visibleToday = if (expandToday) uiState.todayAnime else uiState.todayAnime.take(initialMaxItems)
+                        val todayRows = visibleToday.chunked(3)
                         items(todayRows.size, key = { "today_row_$it" }) { rowIdx ->
                             AnimeThreeColumnRow(
                                 rowItems = todayRows[rowIdx],
                                 onAnimeClick = onAnimeClick
                             )
                         }
+                        if (uiState.todayAnime.size > initialMaxItems) {
+                            item(key = "today_expand_btn") {
+                                ExpandGridPillButton(
+                                    expanded = expandToday,
+                                    remainingCount = uiState.todayAnime.size - initialMaxItems,
+                                    onClick = { expandToday = !expandToday }
+                                )
+                            }
+                        }
                     }
 
-                    // Sedang Tayang (Ongoing — 3-column vertical grid)
+                    // Sedang Tayang (Ongoing — 3-column vertical grid, max 4 rows initially so Top Anime is right below!)
                     if (uiState.ongoingAnime.isNotEmpty()) {
                         item {
                             SectionHeader(
@@ -192,12 +210,22 @@ fun HomeScreen(
                                 onSeeAllClick = onExploreClick
                             )
                         }
-                        val ongoingRows = uiState.ongoingAnime.chunked(3)
+                        val visibleOngoing = if (expandOngoing) uiState.ongoingAnime else uiState.ongoingAnime.take(initialMaxItems)
+                        val ongoingRows = visibleOngoing.chunked(3)
                         items(ongoingRows.size, key = { "ongoing_row_$it" }) { rowIdx ->
                             AnimeThreeColumnRow(
                                 rowItems = ongoingRows[rowIdx],
                                 onAnimeClick = onAnimeClick
                             )
+                        }
+                        if (uiState.ongoingAnime.size > initialMaxItems) {
+                            item(key = "ongoing_expand_btn") {
+                                ExpandGridPillButton(
+                                    expanded = expandOngoing,
+                                    remainingCount = uiState.ongoingAnime.size - initialMaxItems,
+                                    onClick = { expandOngoing = !expandOngoing }
+                                )
+                            }
                         }
                     }
 
@@ -220,6 +248,54 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandGridPillButton(
+    expanded: Boolean,
+    remainingCount: Int,
+    onClick: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val pillBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = pillBg
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 11.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (expanded) "Tampilkan Lebih Sedikit" else "Lihat Lainnya (+$remainingCount anime)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
