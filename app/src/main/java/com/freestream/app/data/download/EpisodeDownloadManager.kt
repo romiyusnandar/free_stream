@@ -542,6 +542,104 @@ object EpisodeDownloadManager {
         return null
     }
 
+    /**
+     * Resolves a verified, readable local URI (`content://` or `file://`) for a completed download.
+     * Returns null if the file no longer exists or cannot be read from storage.
+     */
+    fun resolveAccessibleLocalUri(context: Context, item: DownloadedEpisodeEntity): String? {
+        if (item.systemDownloadId > 0L) {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val dmUri = runCatching { dm.getUriForDownloadedFile(item.systemDownloadId) }.getOrNull()
+            if (dmUri != null && isLocalFileAccessible(context, dmUri.toString())) {
+                return dmUri.toString()
+            }
+        }
+        if (item.fileUri.isNotBlank() && isLocalFileAccessible(context, item.fileUri)) {
+            return item.fileUri
+        }
+        if (item.fileName.isNotBlank()) {
+            val publicFile = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "FreeStream/${item.fileName}"
+            )
+            if (publicFile.exists() && publicFile.length() > 0L) {
+                val fallbackUri = publicFile.toURI().toString()
+                if (isLocalFileAccessible(context, fallbackUri)) {
+                    return fallbackUri
+                }
+            }
+        }
+        return null
+    }
+
+    data class LocalPlaybackMatch(
+        val entity: DownloadedEpisodeEntity,
+        val playableUri: String? // null means DB says COMPLETED, but file is missing/inaccessible
+    )
+
+    /**
+     * Strictly resolves whether an episode is already downloaded locally so playback NEVER
+     * accidentally falls back to online streaming and consumes mobile data.
+     *
+     * 1. Syncs active DownloadManager tasks first (catches downloads finished while app was closed).
+     * 2. Checks exact episodeId match.
+     * 3. Falls back to matching imported local files by (animeSlug / normalized title + episodeNumber).
+     */
+    suspend fun findLocalDownloadForPlayback(
+        context: Context,
+        downloadDao: DownloadDao,
+        episodeId: String,
+        animeSlug: String? = null,
+        animeTitle: String? = null,
+        episodeNumber: Double? = null
+    ): LocalPlaybackMatch? = withContext(Dispatchers.IO) {
+        if (downloadDao.getActiveDownloads().isNotEmpty()) {
+            runCatching { syncActiveDownloads(context.applicationContext, downloadDao) }
+        }
+
+        val direct = downloadDao.getDownload(episodeId)
+        if (direct != null && direct.status == STATUS_COMPLETED) {
+            val uri = resolveAccessibleLocalUri(context, direct)
+            return@withContext LocalPlaybackMatch(entity = direct, playableUri = uri)
+        }
+
+        if (episodeNumber != null && (!animeSlug.isNullOrBlank() || !animeTitle.isNullOrBlank())) {
+            val targetSlugNorm = normalizeMatchKey(animeSlug.orEmpty())
+            val targetTitleNorm = normalizeMatchKey(animeTitle.orEmpty())
+            val completed = downloadDao.getAllCompletedDownloads()
+            val matched = completed.firstOrNull { item ->
+                kotlin.math.abs(item.episodeNumber - episodeNumber) < 0.001 &&
+                    isSameAnime(item, targetSlugNorm, targetTitleNorm)
+            }
+            if (matched != null) {
+                val uri = resolveAccessibleLocalUri(context, matched)
+                return@withContext LocalPlaybackMatch(entity = matched, playableUri = uri)
+            }
+        }
+
+        null
+    }
+
+    private fun normalizeMatchKey(raw: String): String {
+        return raw.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+    }
+
+    private fun isSameAnime(
+        item: DownloadedEpisodeEntity,
+        targetSlugNorm: String,
+        targetTitleNorm: String
+    ): Boolean {
+        val itemSlugNorm = normalizeMatchKey(item.animeSlug)
+        val itemTitleNorm = normalizeMatchKey(item.animeTitle)
+        if (targetSlugNorm.isNotEmpty() && (itemSlugNorm == targetSlugNorm || itemTitleNorm == targetSlugNorm)) {
+            return true
+        }
+        if (targetTitleNorm.isNotEmpty() && (itemTitleNorm == targetTitleNorm || itemSlugNorm == targetTitleNorm)) {
+            return true
+        }
+        return false
+    }
+
     fun openInExternalPlayer(context: Context, item: DownloadedEpisodeEntity) {
         val uri = resolvePlayableUri(context, item)
         if (uri == null) {

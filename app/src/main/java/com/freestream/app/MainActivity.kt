@@ -385,8 +385,9 @@ private fun FreeStreamRoot(
                 val libraryVm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(repository))
                 val context = LocalContext.current
                 var lastBackPressedAt by remember { mutableLongStateOf(0L) }
+                val isFullPlayerOpen = activePlayerSlug != null && activePlayerEpisodeId != null && !isMiniPlayer
 
-                BackHandler {
+                BackHandler(enabled = !isFullPlayerOpen) {
                     if (selectedTab != 0) {
                         selectedTab = 0
                     } else {
@@ -500,10 +501,11 @@ private fun FreeStreamRoot(
         val playerSlug = activePlayerSlug
         val playerEpisodeId = activePlayerEpisodeId
         if (playerSlug != null && playerEpisodeId != null) {
+            val appContext = LocalContext.current.applicationContext
             androidx.compose.runtime.key(playerSlug, playerEpisodeId) {
                 val playerVm: PlayerViewModel = viewModel(
                     key = "player_${playerSlug}_$playerEpisodeId",
-                    factory = PlayerViewModel.Factory(playerSlug, playerEpisodeId, repository)
+                    factory = PlayerViewModel.Factory(appContext, playerSlug, playerEpisodeId, repository)
                 )
                 PlayerScreen(
                     viewModel = playerVm,

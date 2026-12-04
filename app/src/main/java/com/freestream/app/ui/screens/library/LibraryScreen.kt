@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,11 +70,13 @@ import coil3.compose.AsyncImage
 import com.freestream.app.data.download.EpisodeDownloadManager
 import com.freestream.app.data.local.DownloadedEpisodeEntity
 import com.freestream.app.ui.components.IosAlertDialog
-import com.freestream.app.ui.components.IosGroupedSection
-import com.freestream.app.ui.components.IosInsetDivider
 import com.freestream.app.ui.components.IosSegmentedControl
+import com.freestream.app.ui.components.SettingsCardPosition
+import com.freestream.app.ui.components.SettingsCardSurface
+import com.freestream.app.ui.components.SettingsSectionGroup
 import com.freestream.app.ui.theme.AppleGold
 import com.freestream.app.ui.theme.AppleRed
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -135,10 +138,17 @@ fun LibraryScreen(
         }
     }
 
+    val isDark = LocalIsDarkTheme.current
+    val pageBackground = if (isDark) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pageBackground)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -191,101 +201,109 @@ fun LibraryScreen(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        IosGroupedSection(header = "Terakhir Ditonton") {
+                        SettingsSectionGroup(title = "Terakhir Ditonton") {
+                            val lastIdx = history.lastIndex
                             history.forEachIndexed { index, item ->
-                                if (index > 0) {
-                                    IosInsetDivider(startPadding = 82.dp)
+                                val position = when {
+                                    lastIdx == 0 -> SettingsCardPosition.SINGLE
+                                    index == 0 -> SettingsCardPosition.TOP
+                                    index == lastIdx -> SettingsCardPosition.BOTTOM
+                                    else -> SettingsCardPosition.MIDDLE
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onResumeEpisodeClick(item.animeSlug, item.episodeId)
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                SettingsCardSurface(
+                                    position = position,
+                                    onClick = {
+                                        onResumeEpisodeClick(item.animeSlug, item.episodeId)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                                 ) {
-                                    AsyncImage(
-                                        model = item.animePoster,
-                                        contentDescription = item.animeTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(54.dp)
-                                            .height(74.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "EPISODE ${item.formattedEpisodeNumber}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = item.animePoster,
+                                            contentDescription = item.animeTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .width(54.dp)
+                                                .height(74.dp)
+                                                .clip(RoundedCornerShape(10.dp))
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = item.animeTitle,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = item.formattedProgressTime ?: item.episodeTitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (item.progressFraction > 0f) {
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(3.dp)
-                                                    .clip(RoundedCornerShape(100))
-                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "EPISODE ${item.formattedEpisodeNumber}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = item.animeTitle,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = item.formattedProgressTime ?: item.episodeTitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (item.progressFraction > 0f) {
+                                                Spacer(modifier = Modifier.height(6.dp))
                                                 Box(
                                                     modifier = Modifier
-                                                        .fillMaxWidth(item.progressFraction)
+                                                        .fillMaxWidth()
                                                         .height(3.dp)
                                                         .clip(RoundedCornerShape(100))
-                                                        .background(MaterialTheme.colorScheme.primary)
-                                                )
+                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(item.progressFraction)
+                                                            .height(3.dp)
+                                                            .clip(RoundedCornerShape(100))
+                                                            .background(MaterialTheme.colorScheme.primary)
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            onResumeEpisodeClick(item.animeSlug, item.episodeId)
+                                        IconButton(
+                                            onClick = {
+                                                onResumeEpisodeClick(item.animeSlug, item.episodeId)
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Lanjutkan",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Lanjutkan",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.removeHistoryItem(item.animeSlug) }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Hapus riwayat",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        IconButton(onClick = { viewModel.removeHistoryItem(item.animeSlug) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Hapus riwayat",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // AdSkip-style destructive reset button at bottom
-                        IosGroupedSection {
+                        // Destructive reset button
+                        SettingsCardSurface(
+                            position = SettingsCardPosition.SINGLE,
+                            onClick = { showClearHistoryDialog = true },
+                            contentPadding = PaddingValues(vertical = 14.dp)
+                        ) {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showClearHistoryDialog = true }
-                                    .padding(vertical = 14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -516,133 +534,144 @@ fun LibraryScreen(
                             val groupIds = sortedEps.map { it.episodeId }.toSet()
                             val allGroupSelected = groupIds.isNotEmpty() && groupIds.all { it in selectedDownloadIds }
 
-                            IosGroupedSection {
-                                // Anime Group Header inside its own card
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            if (isDownloadSelectionMode) {
-                                                selectedDownloadIds = if (allGroupSelected) {
-                                                    selectedDownloadIds - groupIds
-                                                } else {
-                                                    selectedDownloadIds + groupIds
-                                                }
+                            SettingsSectionGroup {
+                                // Anime Group Header as TOP segmented card
+                                SettingsCardSurface(
+                                    position = if (sortedEps.isEmpty()) SettingsCardPosition.SINGLE else SettingsCardPosition.TOP,
+                                    onClick = {
+                                        if (isDownloadSelectionMode) {
+                                            selectedDownloadIds = if (allGroupSelected) {
+                                                selectedDownloadIds - groupIds
                                             } else {
-                                                onAnimeClick(first.animeSlug)
+                                                selectedDownloadIds + groupIds
                                             }
+                                        } else {
+                                            onAnimeClick(first.animeSlug)
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                                 ) {
-                                    if (isDownloadSelectionMode) {
-                                        Checkbox(
-                                            checked = allGroupSelected,
-                                            onCheckedChange = { checked ->
-                                                selectedDownloadIds = if (checked) {
-                                                    selectedDownloadIds + groupIds
-                                                } else {
-                                                    selectedDownloadIds - groupIds
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        if (isDownloadSelectionMode) {
+                                            Checkbox(
+                                                checked = allGroupSelected,
+                                                onCheckedChange = { checked ->
+                                                    selectedDownloadIds = if (checked) {
+                                                        selectedDownloadIds + groupIds
+                                                    } else {
+                                                        selectedDownloadIds - groupIds
+                                                    }
                                                 }
-                                            }
-                                        )
-                                    }
-                                    AsyncImage(
-                                        model = first.animePoster,
-                                        contentDescription = first.animeTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(46.dp)
-                                            .height(62.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = first.animeTitle,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        val meta = buildString {
-                                            append("${sortedEps.size} episode")
-                                            if (totalGroupBytes > 0L) {
-                                                append(" • ${formatDownloadSize(totalGroupBytes)}")
-                                            }
+                                            )
                                         }
-                                        Text(
-                                            text = meta,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        AsyncImage(
+                                            model = first.animePoster,
+                                            contentDescription = first.animeTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .width(46.dp)
+                                                .height(62.dp)
+                                                .clip(RoundedCornerShape(10.dp))
                                         )
-                                    }
-                                    if (!isDownloadSelectionMode && failedEps.isNotEmpty()) {
-                                        Surface(
-                                            onClick = {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Mengulang ${failedEps.size} episode gagal...",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                                viewModel.retryFailedDownloads(context, failedEps) { msg ->
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = first.animeTitle,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            val meta = buildString {
+                                                append("${sortedEps.size} episode")
+                                                if (totalGroupBytes > 0L) {
+                                                    append(" • ${formatDownloadSize(totalGroupBytes)}")
                                                 }
-                                            },
-                                            shape = RoundedCornerShape(100),
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            }
+                                            Text(
+                                                text = meta,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!isDownloadSelectionMode && failedEps.isNotEmpty()) {
+                                            Surface(
+                                                onClick = {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Mengulang ${failedEps.size} episode gagal...",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                    viewModel.retryFailedDownloads(context, failedEps) { msg ->
+                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(100),
+                                                color = MaterialTheme.colorScheme.primaryContainer
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Refresh,
-                                                    contentDescription = "Ulangi gagal",
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Text(
-                                                    text = "Ulangi",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = "Ulangi gagal",
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Ulangi",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
 
-                                // Episode rows inside this anime card
-                                sortedEps.forEach { item ->
-                                    IosInsetDivider(startPadding = 16.dp)
+                                // Episode rows as MIDDLE/BOTTOM segmented cards
+                                val lastEpIdx = sortedEps.lastIndex
+                                sortedEps.forEachIndexed { epIdx, item ->
+                                    val epPosition = if (epIdx == lastEpIdx) {
+                                        SettingsCardPosition.BOTTOM
+                                    } else {
+                                        SettingsCardPosition.MIDDLE
+                                    }
                                     val isCompleted = item.status == EpisodeDownloadManager.STATUS_COMPLETED
                                     val isDownloading = item.status == EpisodeDownloadManager.STATUS_DOWNLOADING
                                     val isQueued = item.status == EpisodeDownloadManager.STATUS_QUEUED
                                     val isFailed = item.status == EpisodeDownloadManager.STATUS_FAILED
                                     val isChecked = item.episodeId in selectedDownloadIds
 
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = isDownloadSelectionMode || isCompleted) {
-                                                if (isDownloadSelectionMode) {
-                                                    selectedDownloadIds = if (isChecked) {
-                                                        selectedDownloadIds - item.episodeId
-                                                    } else {
-                                                        selectedDownloadIds + item.episodeId
-                                                    }
+                                    SettingsCardSurface(
+                                        position = epPosition,
+                                        enabled = isDownloadSelectionMode || isCompleted,
+                                        onClick = {
+                                            if (isDownloadSelectionMode) {
+                                                selectedDownloadIds = if (isChecked) {
+                                                    selectedDownloadIds - item.episodeId
                                                 } else {
-                                                    onResumeEpisodeClick(item.animeSlug, item.episodeId)
+                                                    selectedDownloadIds + item.episodeId
                                                 }
+                                            } else {
+                                                onResumeEpisodeClick(item.animeSlug, item.episodeId)
                                             }
-                                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
                                     ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
                                         if (isDownloadSelectionMode) {
                                             Checkbox(
                                                 checked = isChecked,
@@ -766,15 +795,16 @@ fun LibraryScreen(
                                                 }
                                             }
 
-                                            IconButton(
-                                                onClick = { deleteDownloadTarget = item },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "Hapus unduhan",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                                IconButton(
+                                                    onClick = { deleteDownloadTarget = item },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Hapus unduhan",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -799,67 +829,74 @@ fun LibraryScreen(
                         subtitle = "Simpan anime favoritmu dari halaman detail agar mudah diakses kapan saja."
                     )
                 } else {
-                    IosGroupedSection(header = "Anime Tersimpan") {
+                    SettingsSectionGroup(title = "Anime Tersimpan") {
+                        val lastFavIdx = favorites.lastIndex
                         favorites.forEachIndexed { index, fav ->
-                            if (index > 0) {
-                                IosInsetDivider(startPadding = 82.dp)
+                            val position = when {
+                                lastFavIdx == 0 -> SettingsCardPosition.SINGLE
+                                index == 0 -> SettingsCardPosition.TOP
+                                index == lastFavIdx -> SettingsCardPosition.BOTTOM
+                                else -> SettingsCardPosition.MIDDLE
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onAnimeClick(fav.slug) }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            SettingsCardSurface(
+                                position = position,
+                                onClick = { onAnimeClick(fav.slug) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                AsyncImage(
-                                    model = fav.poster,
-                                    contentDescription = fav.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .width(54.dp)
-                                        .height(74.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = fav.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = fav.poster,
+                                        contentDescription = fav.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(54.dp)
+                                            .height(74.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (fav.rating.isNotBlank() && fav.rating != "N/A") {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Star,
-                                                contentDescription = null,
-                                                tint = AppleGold,
-                                                modifier = Modifier.size(14.dp)
-                                            )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fav.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (fav.rating.isNotBlank() && fav.rating != "N/A") {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Star,
+                                                    contentDescription = null,
+                                                    tint = AppleGold,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = fav.rating,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                             Text(
-                                                text = fav.rating,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                text = "${fav.type} • ${fav.status}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Text(
-                                            text = "${fav.type} • ${fav.status}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    IconButton(onClick = { viewModel.removeFavorite(fav.slug) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Hapus favorit",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
-                                IconButton(onClick = { viewModel.removeFavorite(fav.slug) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Hapus favorit",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -939,11 +976,12 @@ private fun EmptyLibraryCard(
     title: String,
     subtitle: String
 ) {
-    IosGroupedSection {
+    SettingsCardSurface(
+        position = SettingsCardPosition.SINGLE,
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 36.dp)
+    ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 36.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {

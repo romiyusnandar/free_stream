@@ -160,4 +160,7 @@ class AnimeRepository(
 
     suspend fun getCompletedAnimeDownloads(slug: String): List<DownloadedEpisodeEntity> =
         downloadDao.getCompletedAnimeDownloads(slug)
+
+    suspend fun getAllCompletedDownloads(): List<DownloadedEpisodeEntity> =
+        downloadDao.getAllCompletedDownloads()
 }

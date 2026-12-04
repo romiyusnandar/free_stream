@@ -6,7 +6,6 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,8 +81,12 @@ import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.SectionHeader
+import com.freestream.app.ui.components.SettingsCardPosition
+import com.freestream.app.ui.components.SettingsCardSurface
+import com.freestream.app.ui.components.SettingsSectionGroup
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -176,10 +179,22 @@ fun AnimeDetailScreen(
         }
     }
 
+    val isDark = LocalIsDarkTheme.current
+    val pageBackground = if (isDark) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+    val surfaceCardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pageBackground)
     ) {
         when {
             uiState.isLoading -> {
@@ -251,8 +266,8 @@ fun AnimeDetailScreen(
                                             colorStops = arrayOf(
                                                 0.0f to Color.Black.copy(alpha = 0.45f),
                                                 0.45f to Color.Black.copy(alpha = 0.25f),
-                                                0.78f to MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
-                                                1.0f to MaterialTheme.colorScheme.background
+                                                0.78f to pageBackground.copy(alpha = 0.85f),
+                                                1.0f to pageBackground
                                             )
                                         )
                                     )
@@ -368,11 +383,10 @@ fun AnimeDetailScreen(
                                 modifier = Modifier.size(50.dp),
                                 shape = CircleShape,
                                 color = if (isFavorite) {
-                                    MaterialTheme.colorScheme.primaryContainer
+                                    MaterialTheme.colorScheme.secondaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                    surfaceCardColor
+                                }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -383,7 +397,7 @@ fun AnimeDetailScreen(
                                         },
                                         contentDescription = "Favorit",
                                         tint = if (isFavorite) {
-                                            MaterialTheme.colorScheme.primary
+                                            MaterialTheme.colorScheme.onSecondaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         }
@@ -407,8 +421,7 @@ fun AnimeDetailScreen(
                                     Surface(
                                         onClick = { onGenreClick(genre) },
                                         shape = RoundedCornerShape(100),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                        color = surfaceCardColor
                                     ) {
                                         Text(
                                             text = genre,
@@ -495,8 +508,7 @@ fun AnimeDetailScreen(
                                 Surface(
                                     onClick = { viewModel.toggleSortOrder() },
                                     shape = RoundedCornerShape(100),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                    color = surfaceCardColor
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -520,51 +532,70 @@ fun AnimeDetailScreen(
                         }
                     }
 
-                    // Episode Items
-                    items(sortedEpisodes, key = { it.id }) { ep ->
-                        val isLastWatched = history?.episodeId == ep.id
-                        val downloadState = downloadsByEpisodeId[ep.id]
-                        EpisodeListRow(
-                            episode = ep,
-                            isLastWatched = isLastWatched,
-                            downloadState = downloadState,
-                            onClick = { onEpisodeClick(anime.slug, ep.id) },
-                            onDownloadClick = {
-                                when (downloadState?.status) {
-                                    EpisodeDownloadManager.STATUS_COMPLETED -> {
-                                        deleteDownloadTarget = downloadState
+                    // Episode Items (Android Material 3 Expressive segmented cards)
+                    if (sortedEpisodes.isNotEmpty()) {
+                        item {
+                            SettingsSectionGroup(
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            ) {
+                                val lastIdx = sortedEpisodes.lastIndex
+                                sortedEpisodes.forEachIndexed { index, ep ->
+                                    val position = when {
+                                        lastIdx == 0 -> SettingsCardPosition.SINGLE
+                                        index == 0 -> SettingsCardPosition.TOP
+                                        index == lastIdx -> SettingsCardPosition.BOTTOM
+                                        else -> SettingsCardPosition.MIDDLE
                                     }
-                                    EpisodeDownloadManager.STATUS_DOWNLOADING,
-                                    EpisodeDownloadManager.STATUS_QUEUED -> {
-                                        Toast.makeText(
-                                            context,
-                                            "Episode ${ep.formattedNumber} sedang dalam antrian unduhan",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                    else -> {
-                                        val supportedQualities = ep.streams
-                                            .filter { StreamExtractor.isDownloadableServer(it) }
-                                            .map { it.quality }
-                                            .distinct()
-                                        if (supportedQualities.size > 1) {
-                                            qualityPickerEpisode = ep
-                                        } else {
-                                            runWithDownloadPermissions {
-                                                viewModel.downloadEpisode(
-                                                    context = context,
-                                                    episode = ep,
-                                                    preferredQuality = supportedQualities.firstOrNull()
-                                                ) { msg ->
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    val isLastWatched = history?.episodeId == ep.id
+                                    val downloadState = downloadsByEpisodeId[ep.id]
+                                    SettingsCardSurface(
+                                        position = position,
+                                        onClick = { onEpisodeClick(anime.slug, ep.id) },
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        EpisodeListRow(
+                                            episode = ep,
+                                            isLastWatched = isLastWatched,
+                                            downloadState = downloadState,
+                                            onDownloadClick = {
+                                                when (downloadState?.status) {
+                                                    EpisodeDownloadManager.STATUS_COMPLETED -> {
+                                                        deleteDownloadTarget = downloadState
+                                                    }
+                                                    EpisodeDownloadManager.STATUS_DOWNLOADING,
+                                                    EpisodeDownloadManager.STATUS_QUEUED -> {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Episode ${ep.formattedNumber} sedang dalam antrian unduhan",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                    else -> {
+                                                        val supportedQualities = ep.streams
+                                                            .filter { StreamExtractor.isDownloadableServer(it) }
+                                                            .map { it.quality }
+                                                            .distinct()
+                                                        if (supportedQualities.size > 1) {
+                                                            qualityPickerEpisode = ep
+                                                        } else {
+                                                            runWithDownloadPermissions {
+                                                                viewModel.downloadEpisode(
+                                                                    context = context,
+                                                                    episode = ep,
+                                                                    preferredQuality = supportedQualities.firstOrNull()
+                                                                ) { msg ->
+                                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
-                                        }
+                                        )
                                     }
                                 }
-                            },
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
+                            }
+                        }
                     }
 
                     // Related Anime
@@ -640,7 +671,8 @@ fun AnimeDetailScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { qualityPickerEpisode = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = pageBackground,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -661,42 +693,48 @@ fun AnimeDetailScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                qualities.forEach { quality ->
-                    Surface(
-                        onClick = {
-                            qualityPickerEpisode = null
-                            runWithDownloadPermissions {
-                                viewModel.downloadEpisode(
-                                    context = context,
-                                    episode = epForQuality,
-                                    preferredQuality = quality
-                                ) { msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                SettingsSectionGroup {
+                    val lastIdx = qualities.lastIndex
+                    qualities.forEachIndexed { index, quality ->
+                        val position = when {
+                            lastIdx == 0 -> SettingsCardPosition.SINGLE
+                            index == 0 -> SettingsCardPosition.TOP
+                            index == lastIdx -> SettingsCardPosition.BOTTOM
+                            else -> SettingsCardPosition.MIDDLE
+                        }
+                        SettingsCardSurface(
+                            position = position,
+                            onClick = {
+                                qualityPickerEpisode = null
+                                runWithDownloadPermissions {
+                                    viewModel.downloadEpisode(
+                                        context = context,
+                                        episode = epForQuality,
+                                        preferredQuality = quality
+                                    ) { msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                            }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                         ) {
-                            Text(
-                                text = "MP4 • $quality",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "MP4 • $quality",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -738,7 +776,8 @@ fun AnimeDetailScreen(
 
         ModalBottomSheet(
             onDismissRequest = { if (!isQueueingDownload) showBatchSheet = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = pageBackground,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -919,31 +958,19 @@ private fun EpisodeListRow(
     episode: EpisodeSummary,
     isLastWatched: Boolean,
     downloadState: DownloadedEpisodeEntity?,
-    onClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onDownloadClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = if (isLastWatched) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = if (isLastWatched) 1.dp else 0.5.dp,
-            color = if (isLastWatched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (isLastWatched) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                else Color.Transparent
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             Box(
                 modifier = Modifier
                     .width(96.dp)
@@ -1062,5 +1089,4 @@ private fun EpisodeListRow(
                 }
             }
         }
-    }
 }

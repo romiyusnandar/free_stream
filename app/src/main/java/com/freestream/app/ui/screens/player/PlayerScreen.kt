@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -128,8 +129,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ContentDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -140,8 +144,9 @@ import com.freestream.app.data.remote.ResolvedPlayback
 import com.freestream.app.data.remote.StreamSource
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.IosAlertDialog
-import com.freestream.app.ui.components.IosGroupedSection
-import com.freestream.app.ui.components.IosInsetDivider
+import com.freestream.app.ui.components.SettingsCardPosition
+import com.freestream.app.ui.components.SettingsCardSurface
+import com.freestream.app.ui.components.SettingsSectionGroup
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
 import com.freestream.app.ui.theme.LocalIsDarkTheme
@@ -221,6 +226,7 @@ fun PlayerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+    val completedDownloadIds by viewModel.completedDownloadIds.collectAsStateWithLifecycle()
     val isPipEnabled by AppPreferences.pipEnabledState
     val isAutoNextEnabled by AppPreferences.autoNextEnabledState
     val context = LocalContext.current
@@ -311,15 +317,28 @@ fun PlayerScreen(
         if (nativeVideo == null) {
             null
         } else {
-            val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(CHROME_MOBILE_UA)
-                .setAllowCrossProtocolRedirects(true)
-                .apply {
-                    if (!nativeVideo.referer.isNullOrBlank()) {
-                        setDefaultRequestProperties(mapOf("Referer" to nativeVideo.referer))
+            val isLocalStorageUri = nativeVideo.videoUrl.startsWith("content://") ||
+                nativeVideo.videoUrl.startsWith("file://")
+            val dataSourceFactory: DataSource.Factory = if (isLocalStorageUri) {
+                // Strictly local-only DataSource: zero HTTP/network access possible
+                DataSource.Factory {
+                    if (nativeVideo.videoUrl.startsWith("content://")) {
+                        ContentDataSource(context)
+                    } else {
+                        FileDataSource()
                     }
                 }
-            val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+            } else {
+                val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+                    .setUserAgent(CHROME_MOBILE_UA)
+                    .setAllowCrossProtocolRedirects(true)
+                    .apply {
+                        if (!nativeVideo.referer.isNullOrBlank()) {
+                            setDefaultRequestProperties(mapOf("Referer" to nativeVideo.referer))
+                        }
+                    }
+                DefaultDataSource.Factory(context, httpDataSourceFactory)
+            }
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .build()
@@ -456,12 +475,15 @@ fun PlayerScreen(
         setSystemFullscreen(fullscreen)
     }
 
-    // Pressing system Back minimizes the full player into YouTube-style mini-player
-    BackHandler(enabled = !isMiniPlayer && !isInPipMode) {
-        when {
-            webCustomView != null -> exitWebFullscreen()
-            isNativeFullscreen -> toggleNativeFullscreen(false)
-            else -> onMinimizeClick()
+    // Pressing system Back minimizes the full player into YouTube-style mini-player.
+    // Conditionally composed so expanding from mini-player always re-registers on top of BackDispatcher.
+    if (!isMiniPlayer && !isInPipMode) {
+        BackHandler {
+            when {
+                webCustomView != null -> exitWebFullscreen()
+                isNativeFullscreen -> toggleNativeFullscreen(false)
+                else -> onMinimizeClick()
+            }
         }
     }
 
@@ -547,6 +569,17 @@ fun PlayerScreen(
         val currentVideoW = if (expandedVideoOnly) fullWidth else lerp(fullWidth, miniVideoW, progress)
         val currentVideoH = if (expandedVideoOnly) fullHeight else lerp(fullVideoHeight, miniVideoH, progress)
         val currentVideoCorner = if (expandedVideoOnly) 0.dp else lerp(0.dp, 12.dp, progress)
+        val isDark = LocalIsDarkTheme.current
+        val pageBackground = if (isDark) {
+            MaterialTheme.colorScheme.background
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        }
+        val surfaceCardColor = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
 
         // LAYER 1: Full Watch Screen background + details list (fades out cleanly while collapsing)
         if (!isFullyMinimized && !expandedVideoOnly) {
@@ -557,7 +590,7 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = bgAlpha }
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(pageBackground)
             ) {
                 // Status bar + reserved space for the morphing video above
                 Box(
@@ -565,8 +598,8 @@ fun PlayerScreen(
                         .fillMaxWidth()
                         .height(statusBarTop)
                         .background(
-                            if (LocalIsDarkTheme.current) Color.Black
-                            else MaterialTheme.colorScheme.background
+                            if (isDark) Color.Black
+                            else pageBackground
                         )
                 )
                 Spacer(modifier = Modifier.height(fullVideoHeight))
@@ -664,19 +697,44 @@ fun PlayerScreen(
                                             }
 
                                             uiState.selectedStream?.let { stream ->
+                                                val isLocal = uiState.isPlayingFromLocalStorage
                                                 Surface(
                                                     onClick = { showServerSheet = true },
                                                     shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.surface,
-                                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                                    color = if (isLocal) {
+                                                        MaterialTheme.colorScheme.tertiaryContainer
+                                                    } else {
+                                                        surfaceCardColor
+                                                    }
                                                 ) {
-                                                    Text(
-                                                        text = "${stream.serverName.uppercase()} • ${stream.quality}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                    )
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        if (isLocal) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.OfflinePin,
+                                                                contentDescription = "Offline Lokal",
+                                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = if (isLocal) {
+                                                                "OFFLINE • ${stream.quality} (Lokal)"
+                                                            } else {
+                                                                "${stream.serverName.uppercase()} • ${stream.quality}"
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (isLocal) {
+                                                                MaterialTheme.colorScheme.onTertiaryContainer
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            }
+                                                        )
+                                                    }
                                                 }
                                             }
 
@@ -774,27 +832,29 @@ fun PlayerScreen(
                                                 }
                                             )
                                         }
-                                        item {
-                                            AppleActionPill(
-                                                icon = Icons.Rounded.OpenInBrowser,
-                                                label = "Browser",
-                                                onClick = {
-                                                    uiState.selectedStream?.url?.let { url ->
-                                                        runCatching {
-                                                            context.startActivity(
-                                                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                                            )
+                                        if (!uiState.isPlayingFromLocalStorage) {
+                                            item {
+                                                AppleActionPill(
+                                                    icon = Icons.Rounded.OpenInBrowser,
+                                                    label = "Browser",
+                                                    onClick = {
+                                                        uiState.selectedStream?.url?.let { url ->
+                                                            runCatching {
+                                                                context.startActivity(
+                                                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                                )
+                                                            }
                                                         }
                                                     }
-                                                }
-                                            )
-                                        }
-                                        item {
-                                            AppleActionPill(
-                                                icon = Icons.Rounded.Flag,
-                                                label = "Laporkan",
-                                                onClick = { showReportDialog = true }
-                                            )
+                                                )
+                                            }
+                                            item {
+                                                AppleActionPill(
+                                                    icon = Icons.Rounded.Flag,
+                                                    label = "Laporkan",
+                                                    onClick = { showReportDialog = true }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -814,8 +874,7 @@ fun PlayerScreen(
                                             enabled = prevEp != null,
                                             modifier = Modifier.weight(1f),
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                            color = surfaceCardColor
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(vertical = 11.dp),
@@ -845,9 +904,7 @@ fun PlayerScreen(
                                             modifier = Modifier.weight(1f),
                                             shape = CircleShape,
                                             color = if (nextEp != null) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surface,
-                                            border = if (nextEp != null) null
-                                            else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                            else surfaceCardColor
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(vertical = 11.dp),
@@ -891,8 +948,7 @@ fun PlayerScreen(
                                         Surface(
                                             onClick = { viewModel.toggleSortOrder() },
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                                            color = surfaceCardColor
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
@@ -916,18 +972,29 @@ fun PlayerScreen(
                                 }
 
                                 item {
-                                    IosGroupedSection {
+                                    SettingsSectionGroup {
+                                        val lastIdx = sortedEpisodes.lastIndex
                                         sortedEpisodes.forEachIndexed { index, ep ->
-                                            if (index > 0) {
-                                                IosInsetDivider(startPadding = 128.dp)
+                                            val position = when {
+                                                lastIdx == 0 -> SettingsCardPosition.SINGLE
+                                                index == 0 -> SettingsCardPosition.TOP
+                                                index == lastIdx -> SettingsCardPosition.BOTTOM
+                                                else -> SettingsCardPosition.MIDDLE
                                             }
                                             val isPlaying = currentEp?.id == ep.id
-                                            CinemaEpisodeRow(
-                                                episode = ep,
-                                                fallbackPoster = anime?.poster.orEmpty(),
-                                                isPlaying = isPlaying,
-                                                onClick = { viewModel.selectEpisode(ep) }
-                                            )
+                                            val isDownloaded = ep.id in completedDownloadIds
+                                            SettingsCardSurface(
+                                                position = position,
+                                                onClick = { viewModel.selectEpisode(ep) },
+                                                contentPadding = PaddingValues(0.dp)
+                                            ) {
+                                                CinemaEpisodeRow(
+                                                    episode = ep,
+                                                    fallbackPoster = anime?.poster.orEmpty(),
+                                                    isPlaying = isPlaying,
+                                                    isDownloaded = isDownloaded
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1226,15 +1293,21 @@ fun PlayerScreen(
         }
     }
 
-    // Apple-style Server & Quality Bottom Sheet
+    // Android Material 3 Expressive Server & Quality Bottom Sheet
+    val sheetIsDark = LocalIsDarkTheme.current
+    val sheetBgColor = if (sheetIsDark) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
     val streams = uiState.currentEpisode?.streams.orEmpty()
     if (showServerSheet && streams.isNotEmpty() && !isInPipMode) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showServerSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.background,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            containerColor = sheetBgColor,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -1251,34 +1324,43 @@ fun PlayerScreen(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
-                IosGroupedSection {
+                SettingsSectionGroup {
+                    val lastIdx = streams.lastIndex
                     streams.forEachIndexed { index, stream ->
-                        if (index > 0) {
-                            IosInsetDivider(startPadding = 16.dp)
+                        val position = when {
+                            lastIdx == 0 -> SettingsCardPosition.SINGLE
+                            index == 0 -> SettingsCardPosition.TOP
+                            index == lastIdx -> SettingsCardPosition.BOTTOM
+                            else -> SettingsCardPosition.MIDDLE
                         }
                         val isSelected = uiState.selectedStream?.url == stream.url
-                        ServerSheetRow(
-                            stream = stream,
-                            isSelected = isSelected,
+                        SettingsCardSurface(
+                            position = position,
                             onClick = {
                                 showServerSheet = false
                                 viewModel.selectStream(stream)
-                            }
-                        )
+                            },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            ServerSheetRow(
+                                stream = stream,
+                                isSelected = isSelected
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // Apple-style Playback Speed Bottom Sheet
+    // Android Material 3 Expressive Playback Speed Bottom Sheet
     if (showSpeedSheet && !isInPipMode) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showSpeedSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.background,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            containerColor = sheetBgColor,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -1295,37 +1377,44 @@ fun PlayerScreen(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
-                IosGroupedSection {
+                SettingsSectionGroup {
+                    val lastIdx = SPEED_OPTIONS.lastIndex
                     SPEED_OPTIONS.forEachIndexed { index, speed ->
-                        if (index > 0) {
-                            IosInsetDivider(startPadding = 16.dp)
+                        val position = when {
+                            lastIdx == 0 -> SettingsCardPosition.SINGLE
+                            index == 0 -> SettingsCardPosition.TOP
+                            index == lastIdx -> SettingsCardPosition.BOTTOM
+                            else -> SettingsCardPosition.MIDDLE
                         }
                         val selected = uiState.playbackSpeed == speed
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showSpeedSheet = false
-                                    viewModel.setPlaybackSpeed(speed)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        SettingsCardSurface(
+                            position = position,
+                            onClick = {
+                                showSpeedSheet = false
+                                viewModel.setPlaybackSpeed(speed)
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                         ) {
-                            Text(
-                                text = if (speed == 1.0f) "Normal (1.0x)" else "${speed}x",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface
-                            )
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Dipilih",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (speed == 1.0f) "Normal (1.0x)" else "${speed}x",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface
                                 )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Dipilih",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1385,13 +1474,19 @@ private fun InAppMiniPlayerShell(
     onCloseClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val miniCardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
     Surface(
         onClick = onExpandClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 14.dp
+        shape = RoundedCornerShape(22.dp),
+        color = miniCardColor,
+        tonalElevation = 2.dp,
+        shadowElevation = 10.dp
     ) {
         Row(
             modifier = Modifier
@@ -1459,25 +1554,23 @@ private fun AppleActionPill(
     isHighlighted: Boolean = false,
     onClick: () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val normalBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = if (isHighlighted) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            MaterialTheme.colorScheme.secondaryContainer
         } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = 0.5.dp,
-            color = if (isHighlighted) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outline
-            }
-        )
+            normalBg
+        }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1485,7 +1578,7 @@ private fun AppleActionPill(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (isHighlighted) {
-                    MaterialTheme.colorScheme.primary
+                    MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
@@ -1495,7 +1588,7 @@ private fun AppleActionPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isHighlighted) {
-                    MaterialTheme.colorScheme.primary
+                    MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 }
@@ -1509,7 +1602,7 @@ private fun CinemaEpisodeRow(
     episode: EpisodeSummary,
     fallbackPoster: String,
     isPlaying: Boolean,
-    onClick: () -> Unit
+    isDownloaded: Boolean = false
 ) {
     val thumbModel = episode.thumbnail.ifBlank { fallbackPoster }
 
@@ -1520,8 +1613,7 @@ private fun CinemaEpisodeRow(
                 if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
                 else Color.Transparent
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1585,6 +1677,13 @@ private fun CinemaEpisodeRow(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
+                } else if (isDownloaded) {
+                    Text(
+                        text = "• Lokal",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(2.dp))
@@ -1610,13 +1709,12 @@ private fun CinemaEpisodeRow(
 @Composable
 private fun ServerSheetRow(
     stream: StreamSource,
-    isSelected: Boolean,
-    onClick: () -> Unit
+    isSelected: Boolean
 ) {
+    val isLocal = stream.url.startsWith("content://") || stream.url.startsWith("file://")
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -1625,8 +1723,16 @@ private fun ServerSheetRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (isLocal) {
+                Icon(
+                    imageVector = Icons.Rounded.OfflinePin,
+                    contentDescription = "Offline",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(
-                text = stream.serverName.uppercase(),
+                text = if (isLocal) "OFFLINE (LOKAL)" else stream.serverName.uppercase(),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (isSelected) MaterialTheme.colorScheme.primary

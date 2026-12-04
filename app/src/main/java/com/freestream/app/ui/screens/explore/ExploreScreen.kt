@@ -1,6 +1,5 @@
 package com.freestream.app.ui.screens.explore
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,9 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
-import com.freestream.app.ui.components.IosGroupedSection
-import com.freestream.app.ui.components.IosInsetDivider
+import com.freestream.app.ui.components.SettingsCardPosition
+import com.freestream.app.ui.components.SettingsCardSurface
+import com.freestream.app.ui.components.SettingsSectionGroup
 import com.freestream.app.ui.components.ShimmerBox
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 
 private val dayFilterOptions = listOf(
     null to "Semua",
@@ -121,13 +122,25 @@ fun ExploreScreen(
         }
     }
 
+    val isDark = LocalIsDarkTheme.current
+    val pageBackground = if (isDark) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+    val surfaceCardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pageBackground)
             .statusBarsPadding()
     ) {
-        // Large Apple Header + Genre Filter Pill
+        // Header + Genre Filter Pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -147,12 +160,7 @@ fun ExploreScreen(
                 color = if (uiState.selectedGenre != null) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = if (uiState.selectedGenre != null) {
-                    null
-                } else {
-                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
+                    surfaceCardColor
                 }
             ) {
                 Row(
@@ -183,15 +191,15 @@ fun ExploreScreen(
             }
         }
 
-        // iOS-style Search Bar
+        // Android Material 3 Pill Search Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .height(44.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 12.dp),
+                .height(48.dp)
+                .clip(CircleShape)
+                .background(surfaceCardColor)
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -346,8 +354,8 @@ fun ExploreScreen(
         ModalBottomSheet(
             onDismissRequest = { showGenreSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.background,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            containerColor = pageBackground,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -368,37 +376,44 @@ fun ExploreScreen(
                     modifier = Modifier.height(380.dp)
                 ) {
                     item {
-                        IosGroupedSection {
+                        SettingsSectionGroup {
+                            val lastGenreIdx = genreOptions.lastIndex
                             genreOptions.forEachIndexed { index, (value, label) ->
-                                if (index > 0) {
-                                    IosInsetDivider(startPadding = 16.dp)
+                                val position = when {
+                                    lastGenreIdx == 0 -> SettingsCardPosition.SINGLE
+                                    index == 0 -> SettingsCardPosition.TOP
+                                    index == lastGenreIdx -> SettingsCardPosition.BOTTOM
+                                    else -> SettingsCardPosition.MIDDLE
                                 }
                                 val selected = uiState.selectedGenre == value
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            showGenreSheet = false
-                                            viewModel.onGenreSelected(value)
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                SettingsCardSurface(
+                                    position = position,
+                                    onClick = {
+                                        showGenreSheet = false
+                                        viewModel.onGenreSelected(value)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp)
                                 ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Dipilih",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface
                                         )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Dipilih",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

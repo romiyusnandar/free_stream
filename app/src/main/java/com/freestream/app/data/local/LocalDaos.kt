@@ -77,6 +77,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloaded_episodes WHERE animeSlug = :slug AND status = 'COMPLETED' ORDER BY episodeNumber ASC")
     suspend fun getCompletedAnimeDownloads(slug: String): List<DownloadedEpisodeEntity>
 
+    @Query("SELECT * FROM downloaded_episodes WHERE status = 'COMPLETED'")
+    suspend fun getAllCompletedDownloads(): List<DownloadedEpisodeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDownload(download: DownloadedEpisodeEntity)
 

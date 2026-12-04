@@ -1,9 +1,11 @@
 package com.freestream.app.ui.screens.player
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.freestream.app.data.download.EpisodeDownloadManager
+import com.freestream.app.data.local.DownloadedEpisodeEntity
 import com.freestream.app.data.remote.AnimeDetail
 import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.ResolvedPlayback
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -28,6 +31,7 @@ data class PlayerUiState(
     val currentEpisode: EpisodeSummary? = null,
     val selectedStream: StreamSource? = null,
     val resolvedPlayback: ResolvedPlayback? = null,
+    val isPlayingFromLocalStorage: Boolean = false,
     val resumePositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val ascendingOrder: Boolean = false,
@@ -35,6 +39,7 @@ data class PlayerUiState(
 )
 
 class PlayerViewModel(
+    private val appContext: Context,
     private val animeSlug: String,
     initialEpisodeId: String,
     private val repository: AnimeRepository
@@ -47,11 +52,33 @@ class PlayerViewModel(
         .observeIsFavorite(animeSlug)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val completedDownloadIds: StateFlow<Set<String>> = repository
+        .observeAllDownloads()
+        .map { list ->
+            list.filter { it.status == EpisodeDownloadManager.STATUS_COMPLETED }
+                .map { it.episodeId }
+                .toSet()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     private var resolveJob: Job? = null
     private var latestKnownPositionMs: Long = 0L
 
     init {
         loadEpisode(initialEpisodeId)
+    }
+
+    private fun isLocalUri(url: String): Boolean {
+        return url.startsWith("content://") || url.startsWith("file://")
+    }
+
+    private fun buildOfflineStreamSource(dl: DownloadedEpisodeEntity, playableUri: String): StreamSource {
+        return StreamSource(
+            id = "offline_${dl.episodeId}",
+            serverName = "Offline",
+            url = playableUri,
+            quality = dl.quality
+        )
     }
 
     private fun pickBestStream(streams: List<StreamSource>): StreamSource? {
@@ -66,20 +93,45 @@ class PlayerViewModel(
 
     fun loadEpisode(episodeId: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, reportMessage = null) }
-            val localDownload = repository.getDownload(episodeId)
-                ?.takeIf { it.status == EpisodeDownloadManager.STATUS_COMPLETED && it.fileUri.isNotBlank() }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    error = null,
+                    reportMessage = null,
+                    isPlayingFromLocalStorage = false
+                )
+            }
 
-            // 1. Instant 100% offline playback whenever this episode is already downloaded!
-            if (localDownload != null) {
+            // 1. Sync active DownloadManager tasks & check local storage first (ZERO mobile data!)
+            val localMatch = EpisodeDownloadManager.findLocalDownloadForPlayback(
+                context = appContext,
+                downloadDao = repository.downloadDao,
+                episodeId = episodeId,
+                animeSlug = animeSlug
+            )
+
+            if (localMatch != null) {
+                val localDownload = localMatch.entity
+                val playableUri = localMatch.playableUri
+                if (playableUri == null) {
+                    // File was recorded as COMPLETED but moved/deleted from storage.
+                    // Never silently fall back to online streaming to protect user's data!
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isPlayingFromLocalStorage = false,
+                            error = "File unduhan tidak ditemukan di penyimpanan (mungkin sudah dipindah atau dihapus). Hapus entri di tab Unduhan jika ingin streaming online."
+                        )
+                    }
+                    return@launch
+                }
+
                 val completedList = repository.getCompletedAnimeDownloads(localDownload.animeSlug)
-                val offlineEpisodes = completedList.map { dl ->
-                    val src = StreamSource(
-                        id = "offline_${dl.episodeId}",
-                        serverName = "Offline",
-                        url = dl.fileUri,
-                        quality = dl.quality
-                    )
+                val offlineEpisodes = completedList.mapNotNull { dl ->
+                    val uri = EpisodeDownloadManager.resolveAccessibleLocalUri(appContext, dl)
+                        ?: dl.fileUri.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    val src = buildOfflineStreamSource(dl, uri)
                     EpisodeSummary(
                         id = dl.episodeId,
                         episodeNumber = dl.episodeNumber,
@@ -88,12 +140,7 @@ class PlayerViewModel(
                         streams = listOf(src)
                     )
                 }.ifEmpty {
-                    val src = StreamSource(
-                        id = "offline_${localDownload.episodeId}",
-                        serverName = "Offline",
-                        url = localDownload.fileUri,
-                        quality = localDownload.quality
-                    )
+                    val src = buildOfflineStreamSource(localDownload, playableUri)
                     listOf(
                         EpisodeSummary(
                             id = localDownload.episodeId,
@@ -107,7 +154,7 @@ class PlayerViewModel(
 
                 val offlineTarget = offlineEpisodes.find { it.id == localDownload.episodeId }
                     ?: offlineEpisodes.first()
-                val offlineSource = offlineTarget.streams.first()
+                val offlineSource = buildOfflineStreamSource(localDownload, playableUri)
                 val offlineAnime = AnimeDetail(
                     id = localDownload.animeSlug,
                     titleEnglish = localDownload.animeTitle,
@@ -133,7 +180,8 @@ class PlayerViewModel(
                         allEpisodes = offlineEpisodes,
                         currentEpisode = offlineTarget,
                         selectedStream = offlineSource,
-                        resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = offlineSource.url),
+                        resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = playableUri),
+                        isPlayingFromLocalStorage = true,
                         resumePositionMs = resumePos
                     )
                 }
@@ -149,25 +197,28 @@ class PlayerViewModel(
                     durationMs = savedHistory?.takeIf { it.episodeId == localDownload.episodeId }?.durationMs ?: 0L
                 )
 
-                // Silently enrich full episode list in background if internet is available
-                launch {
-                    runCatching { repository.getAnimeDetail(animeSlug) }.onSuccess { detailRes ->
-                        val episodes = detailRes.episodes.sortedBy { it.episodeNumber }
-                        val onlineTarget = episodes.find { it.id == episodeId }
-                        val mergedTarget = if (onlineTarget != null) {
-                            onlineTarget.copy(streams = listOf(offlineSource) + onlineTarget.streams)
-                        } else {
-                            offlineTarget
-                        }
-                        _uiState.update { cur ->
-                            if (cur.currentEpisode?.id == episodeId) {
-                                cur.copy(
-                                    anime = detailRes.data,
-                                    allEpisodes = episodes,
-                                    currentEpisode = mergedTarget
-                                )
+                // Silently enrich full episode list in background for non-imported downloads
+                // (never touches selectedStream, resolvedPlayback, or local playback state)
+                if (!localDownload.episodeId.startsWith("local_")) {
+                    launch {
+                        runCatching { repository.getAnimeDetail(animeSlug) }.onSuccess { detailRes ->
+                            val episodes = detailRes.episodes.sortedBy { it.episodeNumber }
+                            val onlineTarget = episodes.find { it.id == episodeId }
+                            val mergedTarget = if (onlineTarget != null) {
+                                onlineTarget.copy(streams = listOf(offlineSource) + onlineTarget.streams)
                             } else {
-                                cur
+                                offlineTarget
+                            }
+                            _uiState.update { cur ->
+                                if (cur.currentEpisode?.id == episodeId) {
+                                    cur.copy(
+                                        anime = detailRes.data,
+                                        allEpisodes = episodes,
+                                        currentEpisode = mergedTarget
+                                    )
+                                } else {
+                                    cur
+                                }
                             }
                         }
                     }
@@ -175,7 +226,18 @@ class PlayerViewModel(
                 return@launch
             }
 
-            // 2. Online streaming path
+            if (episodeId.startsWith("local_")) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        isPlayingFromLocalStorage = false,
+                        error = "File video lokal tidak ditemukan di penyimpanan."
+                    )
+                }
+                return@launch
+            }
+
+            // 2. Online streaming path (with second local-storage check for imported videos!)
             try {
                 val detailRes = repository.getAnimeDetail(animeSlug)
                 val episodes = detailRes.episodes.sortedBy { it.episodeNumber }
@@ -200,6 +262,62 @@ class PlayerViewModel(
                 }
                 latestKnownPositionMs = resumePos
 
+                // Second check: match imported local files by (animeSlug / displayTitle + episodeNumber)
+                val importedMatch = EpisodeDownloadManager.findLocalDownloadForPlayback(
+                    context = appContext,
+                    downloadDao = repository.downloadDao,
+                    episodeId = target.id,
+                    animeSlug = detailRes.data.slug,
+                    animeTitle = detailRes.data.displayTitle,
+                    episodeNumber = target.episodeNumber
+                )
+
+                if (importedMatch != null) {
+                    val playableUri = importedMatch.playableUri
+                    if (playableUri == null) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isPlayingFromLocalStorage = false,
+                                anime = detailRes.data,
+                                allEpisodes = episodes,
+                                currentEpisode = target,
+                                error = "File unduhan tidak ditemukan di penyimpanan (mungkin sudah dipindah atau dihapus). Hapus entri di tab Unduhan jika ingin streaming online."
+                            )
+                        }
+                        return@launch
+                    }
+
+                    val offlineSource = buildOfflineStreamSource(importedMatch.entity, playableUri)
+                    val mergedTarget = target.copy(streams = listOf(offlineSource) + target.streams)
+
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = null,
+                            anime = detailRes.data,
+                            allEpisodes = episodes,
+                            currentEpisode = mergedTarget,
+                            selectedStream = offlineSource,
+                            resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = playableUri),
+                            isPlayingFromLocalStorage = true,
+                            resumePositionMs = resumePos
+                        )
+                    }
+
+                    repository.recordWatchHistory(
+                        animeSlug = detailRes.data.slug,
+                        animeTitle = detailRes.data.displayTitle,
+                        animePoster = detailRes.data.poster,
+                        episodeId = target.id,
+                        episodeNumber = target.episodeNumber,
+                        episodeTitle = target.title,
+                        positionMs = resumePos,
+                        durationMs = savedHistory?.takeIf { it.episodeId == target.id }?.durationMs ?: 0L
+                    )
+                    return@launch
+                }
+
                 val defaultStream = pickBestStream(target.streams)
 
                 _uiState.update {
@@ -210,6 +328,7 @@ class PlayerViewModel(
                         currentEpisode = target,
                         selectedStream = defaultStream,
                         resolvedPlayback = null,
+                        isPlayingFromLocalStorage = false,
                         resumePositionMs = resumePos
                     )
                 }
@@ -232,6 +351,7 @@ class PlayerViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
+                        isPlayingFromLocalStorage = false,
                         error = e.localizedMessage ?: "Gagal memuat episode"
                     )
                 }
@@ -240,10 +360,12 @@ class PlayerViewModel(
     }
 
     fun selectStream(stream: StreamSource) {
+        val local = isLocalUri(stream.url)
         _uiState.update {
             it.copy(
                 selectedStream = stream,
                 resolvedPlayback = null,
+                isPlayingFromLocalStorage = local,
                 resumePositionMs = latestKnownPositionMs,
                 reportMessage = null
             )
@@ -287,21 +409,28 @@ class PlayerViewModel(
 
     private fun resolveStream(stream: StreamSource) {
         resolveJob?.cancel()
-        if (stream.url.startsWith("content://") || stream.url.startsWith("file://")) {
+        if (isLocalUri(stream.url)) {
             _uiState.update {
                 it.copy(
                     isResolvingStream = false,
+                    isPlayingFromLocalStorage = true,
                     resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = stream.url)
                 )
             }
             return
         }
         resolveJob = viewModelScope.launch {
-            _uiState.update { it.copy(isResolvingStream = true) }
+            _uiState.update {
+                it.copy(
+                    isResolvingStream = true,
+                    isPlayingFromLocalStorage = false
+                )
+            }
             val resolved = StreamExtractor.resolve(stream.url)
             _uiState.update {
                 it.copy(
                     isResolvingStream = false,
+                    isPlayingFromLocalStorage = false,
                     resolvedPlayback = resolved
                 )
             }
@@ -312,18 +441,34 @@ class PlayerViewModel(
         val anime = _uiState.value.anime ?: return
         latestKnownPositionMs = 0L
         viewModelScope.launch {
-            val localDownload = repository.getDownload(episode.id)
-                ?.takeIf { it.status == EpisodeDownloadManager.STATUS_COMPLETED && it.fileUri.isNotBlank() }
-            val offlineSource = localDownload?.let {
-                StreamSource(
-                    id = "offline_${it.episodeId}",
-                    serverName = "Offline",
-                    url = it.fileUri,
-                    quality = it.quality
-                )
+            val localMatch = EpisodeDownloadManager.findLocalDownloadForPlayback(
+                context = appContext,
+                downloadDao = repository.downloadDao,
+                episodeId = episode.id,
+                animeSlug = anime.slug,
+                animeTitle = anime.displayTitle,
+                episodeNumber = episode.episodeNumber
+            )
+
+            if (localMatch != null && localMatch.playableUri == null) {
+                _uiState.update {
+                    it.copy(
+                        currentEpisode = episode,
+                        selectedStream = null,
+                        resolvedPlayback = null,
+                        isPlayingFromLocalStorage = false,
+                        error = "File unduhan Episode ${episode.formattedNumber} tidak ditemukan di penyimpanan (mungkin sudah dipindah atau dihapus). Hapus entri di tab Unduhan jika ingin streaming online."
+                    )
+                }
+                return@launch
             }
+
+            val offlineSource = localMatch?.playableUri?.let { uri ->
+                buildOfflineStreamSource(localMatch.entity, uri)
+            }
+            val nonOfflineStreams = episode.streams.filterNot { isLocalUri(it.url) }
             val enrichedEpisode = if (offlineSource != null) {
-                episode.copy(streams = listOf(offlineSource) + episode.streams)
+                episode.copy(streams = listOf(offlineSource) + nonOfflineStreams)
             } else {
                 episode
             }
@@ -331,6 +476,7 @@ class PlayerViewModel(
 
             _uiState.update {
                 it.copy(
+                    error = null,
                     currentEpisode = enrichedEpisode,
                     selectedStream = defaultStream,
                     resolvedPlayback = if (offlineSource != null) {
@@ -338,6 +484,7 @@ class PlayerViewModel(
                     } else {
                         null
                     },
+                    isPlayingFromLocalStorage = offlineSource != null,
                     resumePositionMs = 0L,
                     reportMessage = null
                 )
@@ -399,13 +546,14 @@ class PlayerViewModel(
     }
 
     class Factory(
+        private val appContext: Context,
         private val animeSlug: String,
         private val episodeId: String,
         private val repository: AnimeRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PlayerViewModel(animeSlug, episodeId, repository) as T
+            return PlayerViewModel(appContext.applicationContext, animeSlug, episodeId, repository) as T
         }
     }
 }
