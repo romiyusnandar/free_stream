@@ -148,7 +148,6 @@ import com.freestream.app.ui.components.SettingsCardPosition
 import com.freestream.app.ui.components.SettingsCardSurface
 import com.freestream.app.ui.components.SettingsSectionGroup
 import com.freestream.app.ui.components.ShimmerBox
-import com.freestream.app.ui.components.cardBottomShadeBrush
 import com.freestream.app.ui.theme.AppleGold
 import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
@@ -1489,19 +1488,13 @@ private fun InAppMiniPlayerShell(
         tonalElevation = 2.dp,
         shadowElevation = 10.dp
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(cardBottomShadeBrush(isDark))
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             // Reserved slot where the single morphing video container lands seamlessly!
             Spacer(modifier = Modifier.width(104.dp))
 
@@ -1551,7 +1544,6 @@ private fun InAppMiniPlayerShell(
                 )
             }
         }
-        }
     }
 }
 
@@ -1577,39 +1569,30 @@ private fun AppleActionPill(
             normalBg
         }
     ) {
-        Box {
-            if (!isHighlighted) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(cardBottomShadeBrush(isDark))
-                )
-            }
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (isHighlighted) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(17.dp)
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isHighlighted) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                )
-            }
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (isHighlighted) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isHighlighted) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
         }
     }
 }

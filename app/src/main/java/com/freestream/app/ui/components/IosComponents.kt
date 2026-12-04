@@ -143,24 +143,6 @@ fun SettingsSectionGroup(
     }
 }
 
-fun cardBottomShadeBrush(isDark: Boolean): Brush = Brush.verticalGradient(
-    colorStops = if (isDark) {
-        arrayOf(
-            0.00f to Color.Transparent,
-            0.55f to Color.Transparent,
-            0.82f to Color.Black.copy(alpha = 0.14f),
-            1.00f to Color.Black.copy(alpha = 0.30f)
-        )
-    } else {
-        arrayOf(
-            0.00f to Color.Transparent,
-            0.55f to Color.Transparent,
-            0.82f to Color.Black.copy(alpha = 0.035f),
-            1.00f to Color.Black.copy(alpha = 0.085f)
-        )
-    }
-)
-
 @Composable
 fun SettingsCardSurface(
     position: SettingsCardPosition = SettingsCardPosition.SINGLE,
@@ -201,7 +183,6 @@ fun SettingsCardSurface(
     } else {
         MaterialTheme.colorScheme.surfaceContainerLowest
     }
-    val bottomShadeBrush = cardBottomShadeBrush(isDark)
 
     Surface(
         modifier = modifier
@@ -213,19 +194,12 @@ fun SettingsCardSurface(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(bottomShadeBrush)
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding),
-                content = content
-            )
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content
+        )
     }
 }
 

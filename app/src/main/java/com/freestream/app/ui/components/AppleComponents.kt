@@ -232,25 +232,17 @@ fun ContinueWatchingCard(
     } else {
         MaterialTheme.colorScheme.surfaceContainerLowest
     }
-    val bottomShadeBrush = cardBottomShadeBrush(isDark)
-
     Surface(
         onClick = onClick,
         modifier = modifier.width(236.dp),
         shape = RoundedCornerShape(22.dp),
         color = cardColor
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(bottomShadeBrush)
-            )
-            Row(
-                modifier = Modifier.padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .width(56.dp)
@@ -321,7 +313,6 @@ fun ContinueWatchingCard(
                     }
                 }
             }
-        }
         }
     }
 }
