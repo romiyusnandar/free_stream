@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -320,78 +321,103 @@ fun IosSwitch(
     }
 }
 
+/**
+ * Material 3 Expressive Connected Button Group:
+ * - Segments separated by 2.dp gap
+ * - Outer ends use full pill corners (21.dp); inner corners stay tight (6.dp) when unselected
+ *   and morph smoothly to full pill (21.dp) when selected.
+ */
 @Composable
 fun IosSegmentedControl(
     options: List<String>,
     selectedIndex: Int,
     onOptionSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCardSurface: Boolean = false
 ) {
     val isDark = LocalIsDarkTheme.current
     val view = LocalView.current
     val colorScheme = MaterialTheme.colorScheme
-    val trackColor = if (isDark) {
-        colorScheme.surfaceContainerLowest
-    } else {
-        colorScheme.surfaceContainer
-    }
-    val thumbColor = colorScheme.primary
-    val selectedTextColor = colorScheme.onPrimary
 
-    BoxWithConstraints(
+    val unselectedContainer = when {
+        onCardSurface && isDark -> colorScheme.surfaceContainerHighest
+        onCardSurface && !isDark -> colorScheme.surfaceContainer
+        !onCardSurface && isDark -> colorScheme.surfaceContainerHigh
+        else -> colorScheme.surfaceContainerLowest
+    }
+
+    val lastIdx = options.lastIndex
+
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(trackColor)
-            .padding(3.dp)
+            .height(42.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            ),
-            label = "m3SegmentOffset"
-        )
+        options.forEachIndexed { index, label ->
+            val isSelected = index == selectedIndex
+            val isFirst = index == 0
+            val isLast = index == lastIdx
 
-        Box(
-            modifier = Modifier
-                .offset(x = indicatorOffset)
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .clip(CircleShape)
-                .background(thumbColor)
-        )
+            val cornerSpec = spring<Dp>(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMedium
+            )
+            val startCorner by animateDpAsState(
+                targetValue = if (isSelected || isFirst) 21.dp else 6.dp,
+                animationSpec = cornerSpec,
+                label = "cbgStartCorner_$index"
+            )
+            val endCorner by animateDpAsState(
+                targetValue = if (isSelected || isLast) 21.dp else 6.dp,
+                animationSpec = cornerSpec,
+                label = "cbgEndCorner_$index"
+            )
+            val containerColor by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.primary else unselectedContainer,
+                animationSpec = tween(durationMillis = 180),
+                label = "cbgContainer_$index"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                animationSpec = tween(durationMillis = 180),
+                label = "cbgContent_$index"
+            )
 
-        Row(modifier = Modifier.fillMaxWidth()) {
-            options.forEachIndexed { index, label ->
-                val isSelected = index == selectedIndex
-                val interactionSource = remember { MutableInteractionSource() }
+            val shape = RoundedCornerShape(
+                topStart = startCorner,
+                bottomStart = startCorner,
+                topEnd = endCorner,
+                bottomEnd = endCorner
+            )
+
+            Surface(
+                onClick = {
+                    if (!isSelected) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    onOptionSelected(index)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = shape,
+                color = containerColor,
+                contentColor = contentColor
+            ) {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
-                        ) {
-                            if (!isSelected) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            }
-                            onOptionSelected(index)
-                        },
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) selectedTextColor else colorScheme.onSurfaceVariant,
+                        color = contentColor,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     )
                 }
             }

@@ -203,7 +203,8 @@ fun SettingsScreen(
                             else -> AppThemeMode.SYSTEM
                         }
                         AppPreferences.setThemeMode(context, next)
-                    }
+                    },
+                    onCardSurface = true
                 )
             }
 
@@ -230,7 +231,8 @@ fun SettingsScreen(
                     onOptionSelected = { index ->
                         val next = if (index == 0) TitleLanguage.JAPANESE else TitleLanguage.ENGLISH
                         AppPreferences.setTitleLanguage(context, next)
-                    }
+                    },
+                    onCardSurface = true
                 )
             }
         }
