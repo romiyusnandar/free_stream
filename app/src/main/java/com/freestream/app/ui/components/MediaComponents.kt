@@ -392,10 +392,21 @@ fun ContinueWatchingCard(
                 )
                 if (item.progressFraction > 0f) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    WavyLinearProgressIndicator(
-                        progress = item.progressFraction,
-                        animateWave = false
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(item.progressFraction)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
                 }
             }
         }
