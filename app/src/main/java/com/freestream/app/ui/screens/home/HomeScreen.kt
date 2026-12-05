@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,10 +56,12 @@ import com.freestream.app.data.remote.AnimeListItem
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ContinueWatchingCard
 import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.ExpressivePressSurface
 import com.freestream.app.ui.components.SectionHeader
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
 import com.freestream.app.ui.theme.LocalIsDarkTheme
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -271,11 +274,13 @@ private fun ExpandGridPillButton(
             .padding(horizontal = 16.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
+        ExpressivePressSurface(
             onClick = onClick,
             modifier = Modifier.fillMaxWidth(),
-            shape = CircleShape,
-            color = pillBg
+            containerColor = pillBg,
+            contentColor = MaterialTheme.colorScheme.primary,
+            normalRadius = 24.dp,
+            pressedRadius = 12.dp
         ) {
             Row(
                 modifier = Modifier
@@ -337,13 +342,23 @@ private fun FeaturedSpotlightPager(
         HorizontalPager(
             state = pagerState,
             contentPadding = PaddingValues(horizontal = 20.dp),
-            pageSpacing = 14.dp
+            pageSpacing = 12.dp
         ) { page ->
             val anime = items[page]
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                .coerceIn(-1f, 1f)
+            val absOffset = abs(pageOffset)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(410.dp)
+                    .graphicsLayer {
+                        val scaleYVal = 1f - (0.065f * absOffset)
+                        val scaleXVal = 1f - (0.03f * absOffset)
+                        scaleX = scaleXVal
+                        scaleY = scaleYVal
+                        alpha = 1f - (0.22f * absOffset)
+                    }
                     .clickable { onAnimeClick(anime.slug) },
                 shape = RoundedCornerShape(26.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
@@ -353,7 +368,13 @@ private fun FeaturedSpotlightPager(
                         model = anime.poster,
                         contentDescription = anime.displayTitle,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.12f
+                                scaleY = 1.12f
+                                translationX = pageOffset * 84f
+                            }
                     )
 
                     // Apple TV+ bottom cinematic gradient
@@ -433,25 +454,28 @@ private fun FeaturedSpotlightPager(
 
                         Spacer(modifier = Modifier.height(2.dp))
 
-                        Button(
+                        ExpressivePressSurface(
                             onClick = { onAnimeClick(anime.slug) },
-                            shape = RoundedCornerShape(100),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black
-                            ),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                            containerColor = Color.White,
+                            contentColor = Color.Black,
+                            normalRadius = 24.dp,
+                            pressedRadius = 11.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Tonton Sekarang",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Tonton Sekarang",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                         }
                     }
                 }

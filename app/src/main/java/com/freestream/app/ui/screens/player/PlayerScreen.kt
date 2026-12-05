@@ -143,12 +143,15 @@ import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.ResolvedPlayback
 import com.freestream.app.data.remote.StreamSource
 import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.ExpressiveLoadingIndicator
+import com.freestream.app.ui.components.ExpressivePressSurface
 import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.SettingsCardPosition
 import com.freestream.app.ui.components.SettingsCardSurface
 import com.freestream.app.ui.components.SettingsSectionGroup
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
+import com.freestream.app.ui.theme.ExpressiveMotion
 import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -504,10 +507,7 @@ fun PlayerScreen(
         val target = if (isMiniPlayer && !isInPipMode) 1f else 0f
         collapseAnim.animateTo(
             targetValue = target,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
+            animationSpec = ExpressiveMotion.defaultSpatial()
         )
     }
 
@@ -869,15 +869,19 @@ fun PlayerScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Surface(
+                                        ExpressivePressSurface(
                                             onClick = { prevEp?.let { viewModel.selectEpisode(it) } },
                                             enabled = prevEp != null,
                                             modifier = Modifier.weight(1f),
-                                            shape = CircleShape,
-                                            color = surfaceCardColor
+                                            containerColor = surfaceCardColor,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            normalRadius = 24.dp,
+                                            pressedRadius = 11.dp
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(vertical = 11.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 11.dp),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -898,16 +902,21 @@ fun PlayerScreen(
                                             }
                                         }
 
-                                        Surface(
+                                        ExpressivePressSurface(
                                             onClick = { nextEp?.let { viewModel.selectEpisode(it) } },
                                             enabled = nextEp != null,
                                             modifier = Modifier.weight(1f),
-                                            shape = CircleShape,
-                                            color = if (nextEp != null) MaterialTheme.colorScheme.primary
-                                            else surfaceCardColor
+                                            containerColor = if (nextEp != null) MaterialTheme.colorScheme.primary
+                                            else surfaceCardColor,
+                                            contentColor = if (nextEp != null) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            normalRadius = 24.dp,
+                                            pressedRadius = 11.dp
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(vertical = 11.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 11.dp),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -1193,9 +1202,10 @@ fun PlayerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CircularProgressIndicator(
+                        ExpressiveLoadingIndicator(
+                            size = if (progress > 0.5f) 26.dp else 46.dp,
                             color = Color.White,
-                            modifier = Modifier.size(if (progress > 0.5f) 20.dp else 32.dp)
+                            containerColor = Color.White.copy(alpha = 0.16f)
                         )
                         if (!isInPipMode && progress < 0.2f) {
                             Text(

@@ -17,12 +17,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +72,7 @@ import com.freestream.app.ui.screens.player.PlayerScreen
 import com.freestream.app.ui.screens.player.PlayerViewModel
 import com.freestream.app.ui.screens.settings.AboutScreen
 import com.freestream.app.ui.screens.settings.SettingsScreen
+import com.freestream.app.ui.theme.ExpressiveMotion
 import com.freestream.app.ui.theme.FreeStreamTheme
 import com.freestream.app.updater.UpdateManager
 
@@ -354,29 +357,46 @@ private fun FreeStreamRoot(
         navController.popBackStack("main_tabs", inclusive = false)
     }
 
-    val routeSlideSpec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
-    val routeFadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
-
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = "main_tabs",
             modifier = Modifier.fillMaxSize(),
             enterTransition = {
-                slideInHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
-                    fadeIn(animationSpec = routeFadeSpec)
+                scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = ExpressiveMotion.defaultSpatial()
+                ) + slideInVertically(
+                    animationSpec = ExpressiveMotion.defaultSpatial()
+                ) { it / 16 } + fadeIn(
+                    animationSpec = ExpressiveMotion.defaultEffects()
+                )
             },
             exitTransition = {
-                slideOutHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
-                    fadeOut(animationSpec = routeFadeSpec)
+                scaleOut(
+                    targetScale = 0.96f,
+                    animationSpec = ExpressiveMotion.defaultSpatial()
+                ) + fadeOut(
+                    animationSpec = ExpressiveMotion.fastEffects()
+                )
             },
             popEnterTransition = {
-                slideInHorizontally(animationSpec = routeSlideSpec) { -(it * 0.08f).toInt() } +
-                    fadeIn(animationSpec = routeFadeSpec)
+                scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = ExpressiveMotion.defaultSpatial()
+                ) + fadeIn(
+                    animationSpec = ExpressiveMotion.defaultEffects()
+                )
             },
             popExitTransition = {
-                slideOutHorizontally(animationSpec = routeSlideSpec) { (it * 0.16f).toInt() } +
-                    fadeOut(animationSpec = routeFadeSpec)
+                scaleOut(
+                    targetScale = 0.92f,
+                    animationSpec = ExpressiveMotion.defaultSpatial()
+                ) + slideOutVertically(
+                    animationSpec = ExpressiveMotion.defaultSpatial()
+                ) { it / 16 } + fadeOut(
+                    animationSpec = ExpressiveMotion.fastEffects()
+                )
             }
         ) {
             composable("main_tabs") {
@@ -416,14 +436,12 @@ private fun FreeStreamRoot(
                         targetState = selectedTab,
                         transitionSpec = {
                             val direction = if (targetState > initialState) 1 else -1
-                            val spec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
-                            val fadeSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
-                            (slideInHorizontally(animationSpec = spec) { fullWidth ->
-                                (fullWidth * 0.14f * direction).toInt()
-                            } + fadeIn(animationSpec = fadeSpec)) togetherWith
-                                (slideOutHorizontally(animationSpec = spec) { fullWidth ->
-                                    (-fullWidth * 0.14f * direction).toInt()
-                                } + fadeOut(animationSpec = fadeSpec))
+                            (slideInHorizontally(animationSpec = ExpressiveMotion.defaultSpatial()) { fullWidth ->
+                                (fullWidth * 0.12f * direction).toInt()
+                            } + fadeIn(animationSpec = ExpressiveMotion.fastEffects())) togetherWith
+                                (slideOutHorizontally(animationSpec = ExpressiveMotion.defaultSpatial()) { fullWidth ->
+                                    (-fullWidth * 0.12f * direction).toInt()
+                                } + fadeOut(animationSpec = ExpressiveMotion.fastEffects()))
                         },
                         label = "mainTabSlideFade"
                     ) { currentTab ->

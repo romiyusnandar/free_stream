@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.ExpressiveLoadingIndicator
 import com.freestream.app.ui.components.SettingsCardPosition
 import com.freestream.app.ui.components.SettingsCardSurface
 import com.freestream.app.ui.components.SettingsSectionGroup
@@ -337,10 +338,7 @@ fun ExploreScreen(
                                     .padding(16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(26.dp),
-                                    strokeWidth = 2.5.dp
-                                )
+                                ExpressiveLoadingIndicator(size = 38.dp)
                             }
                         }
                     }

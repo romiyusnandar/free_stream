@@ -4,9 +4,14 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -14,10 +19,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,9 +57,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +77,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.freestream.app.ui.theme.ExpressiveMotion
 import com.freestream.app.ui.theme.LocalIsDarkTheme
 
 data class IosTabItem(
@@ -258,30 +274,27 @@ fun IosSwitch(
 
     val trackColor by animateColorAsState(
         targetValue = if (checked) colorScheme.primary else colorScheme.surfaceContainerHighest,
+        animationSpec = ExpressiveMotion.fastEffects(),
         label = "m3SwitchTrackColor"
     )
     val borderColor by animateColorAsState(
         targetValue = if (checked) colorScheme.primary else colorScheme.outline,
+        animationSpec = ExpressiveMotion.fastEffects(),
         label = "m3SwitchBorderColor"
     )
     val thumbColor by animateColorAsState(
         targetValue = if (checked) colorScheme.onPrimary else colorScheme.outline,
+        animationSpec = ExpressiveMotion.fastEffects(),
         label = "m3SwitchThumbColor"
     )
     val thumbSize by animateDpAsState(
         targetValue = if (checked) 24.dp else 16.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = ExpressiveMotion.fastSpatial(),
         label = "m3SwitchThumbSize"
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) trackWidth - 24.dp - 4.dp else 8.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = ExpressiveMotion.fastSpatial(),
         label = "m3SwitchThumbOffset"
     )
 
@@ -360,28 +373,29 @@ fun IosSegmentedControl(
             val isFirst = index == 0
             val isLast = index == lastIdx
 
-            val cornerSpec = spring<Dp>(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMedium
-            )
             val startCorner by animateDpAsState(
                 targetValue = if (isSelected || isFirst) 21.dp else 6.dp,
-                animationSpec = cornerSpec,
+                animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "cbgStartCorner_$index"
             )
             val endCorner by animateDpAsState(
                 targetValue = if (isSelected || isLast) 21.dp else 6.dp,
-                animationSpec = cornerSpec,
+                animationSpec = ExpressiveMotion.fastSpatial(),
                 label = "cbgEndCorner_$index"
+            )
+            val segmentWeight by animateFloatAsState(
+                targetValue = if (isSelected) 1.18f else 1.0f,
+                animationSpec = ExpressiveMotion.fastSpatial(),
+                label = "cbgWeight_$index"
             )
             val containerColor by animateColorAsState(
                 targetValue = if (isSelected) colorScheme.primary else unselectedContainer,
-                animationSpec = tween(durationMillis = 180),
+                animationSpec = ExpressiveMotion.fastEffects(),
                 label = "cbgContainer_$index"
             )
             val contentColor by animateColorAsState(
                 targetValue = if (isSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                animationSpec = tween(durationMillis = 180),
+                animationSpec = ExpressiveMotion.fastEffects(),
                 label = "cbgContent_$index"
             )
 
@@ -400,7 +414,7 @@ fun IosSegmentedControl(
                     onOptionSelected(index)
                 },
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(segmentWeight)
                     .fillMaxHeight(),
                 shape = shape,
                 color = containerColor,
@@ -586,10 +600,7 @@ fun IosGlassTabBar(
             val tabWidth = maxWidth / items.size.coerceAtLeast(1)
             val indicatorOffset by animateDpAsState(
                 targetValue = tabWidth * safeIndex,
-                animationSpec = spring(
-                    dampingRatio = 0.80f,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
+                animationSpec = ExpressiveMotion.defaultSpatial(),
                 label = "navCapsulePillOffset"
             )
 
@@ -611,15 +622,12 @@ fun IosGlassTabBar(
                     val isSelected = index == safeIndex
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) activeContentColor else inactiveContentColor,
-                        animationSpec = tween(durationMillis = 200),
+                        animationSpec = ExpressiveMotion.fastEffects(),
                         label = "navCapsuleTabColor"
                     )
                     val itemScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.0f else 0.96f,
-                        animationSpec = spring(
-                            dampingRatio = 0.82f,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
+                        targetValue = if (isSelected) 1.04f else 0.94f,
+                        animationSpec = ExpressiveMotion.fastSpatial(),
                         label = "navCapsuleTabScale"
                     )
                     val interactionSource = remember { MutableInteractionSource() }
@@ -656,8 +664,10 @@ fun IosGlassTabBar(
                             )
                             AnimatedVisibility(
                                 visible = isSelected,
-                                enter = fadeIn(tween(160)) + expandVertically(tween(180)),
-                                exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                                enter = fadeIn(ExpressiveMotion.fastEffects()) +
+                                    expandVertically(ExpressiveMotion.fastSpatial()),
+                                exit = fadeOut(ExpressiveMotion.fastEffects()) +
+                                    shrinkVertically(ExpressiveMotion.fastSpatial())
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Spacer(modifier = Modifier.height(2.dp))
@@ -677,4 +687,197 @@ fun IosGlassTabBar(
             }
         }
     }
+}
+
+/**
+ * Material 3 Expressive Shape-Morphing Loading Indicator:
+ * Rotates smoothly while morphing between soft organic clover/burst/pill silhouettes.
+ */
+@Composable
+fun ExpressiveLoadingIndicator(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    color: Color = MaterialTheme.colorScheme.primary,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+) {
+    val transition = rememberInfiniteTransition(label = "m3ExpressiveLoader")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "m3LoaderRotation"
+    )
+    val morphPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "m3LoaderMorph"
+    )
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(size * 0.64f)
+                .graphicsLayer { rotationZ = rotation }
+        ) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val baseRadius = (this.size.minDimension / 2f) * 0.78f
+            val lobeBlend = (sin(morphPhase.toDouble()).toFloat() + 1f) / 2f // 0..1
+            val amp4 = baseRadius * (0.20f * lobeBlend + 0.04f)
+            val amp8 = baseRadius * (0.14f * (1f - lobeBlend))
+
+            val path = Path()
+            val steps = 72
+            for (i in 0..steps) {
+                val theta = (i.toFloat() / steps) * (2.0 * PI)
+                val r = baseRadius +
+                    amp4 * cos(4.0 * theta).toFloat() +
+                    amp8 * cos(8.0 * theta).toFloat()
+                val x = cx + r * cos(theta).toFloat()
+                val y = cy + r * sin(theta).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            drawPath(path = path, color = color)
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive Wavy Linear Progress Indicator:
+ * Draws a smooth sinusoidal wave along the filled progress segment with a clean flat track.
+ */
+@Composable
+fun WavyLinearProgressIndicator(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    animateWave: Boolean = false
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = ExpressiveMotion.defaultSpatial(),
+        label = "wavyProgressValue"
+    )
+    val phase = if (animateWave) {
+        val transition = rememberInfiniteTransition(label = "wavyProgressPhase")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1100, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wavyPhaseAnim"
+        )
+        p
+    } else {
+        0f
+    }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(8.dp)
+    ) {
+        val strokePx = 2.6.dp.toPx()
+        val cy = size.height / 2f
+        val ampPx = 1.9.dp.toPx()
+        val wavelengthPx = 14.dp.toPx()
+        val filledEndX = size.width * animatedProgress
+
+        // Flat remainder track
+        val trackStartX = (filledEndX + 3.dp.toPx()).coerceAtMost(size.width)
+        if (trackStartX < size.width) {
+            drawLine(
+                color = trackColor,
+                start = Offset(trackStartX, cy),
+                end = Offset(size.width, cy),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Wavy active progress path
+        if (filledEndX > 2f) {
+            val path = Path()
+            val stepPx = 2f
+            var x = 0f
+            var first = true
+            while (x <= filledEndX) {
+                val rad = (x / wavelengthPx) * (2.0 * PI) - phase
+                val y = cy + ampPx * sin(rad).toFloat()
+                if (first) {
+                    path.moveTo(x, y)
+                    first = false
+                } else {
+                    path.lineTo(x, y)
+                }
+                x += stepPx
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive Interactive Button Surface:
+ * Morphs its corner radius from full pill to softer rounded rectangle + spring scale on press.
+ */
+@Composable
+fun ExpressivePressSurface(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    normalRadius: Dp = 26.dp,
+    pressedRadius: Dp = 12.dp,
+    content: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isPressed && enabled) pressedRadius else normalRadius,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "expressiveBtnCorner"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "expressiveBtnScale"
+    )
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+        content = content
+    )
 }

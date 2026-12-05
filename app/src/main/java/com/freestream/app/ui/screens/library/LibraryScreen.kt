@@ -80,8 +80,10 @@ import com.freestream.app.ui.components.IosSegmentedControl
 import com.freestream.app.ui.components.SettingsCardPosition
 import com.freestream.app.ui.components.SettingsCardSurface
 import com.freestream.app.ui.components.SettingsSectionGroup
+import com.freestream.app.ui.components.WavyLinearProgressIndicator
 import com.freestream.app.ui.theme.AppleGold
 import com.freestream.app.ui.theme.AppleRed
+import com.freestream.app.ui.theme.ExpressiveMotion
 import com.freestream.app.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -216,12 +218,10 @@ fun LibraryScreen(
             targetState = selectedTab,
             transitionSpec = {
                 val direction = if (targetState > initialState) 1 else -1
-                val spec = tween<IntOffset>(durationMillis = 240, easing = FastOutSlowInEasing)
-                val fadeSpec = tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
-                (slideInHorizontally(animationSpec = spec) { (it * 0.12f * direction).toInt() } +
-                    fadeIn(animationSpec = fadeSpec)) togetherWith
-                    (slideOutHorizontally(animationSpec = spec) { (-it * 0.12f * direction).toInt() } +
-                        fadeOut(animationSpec = fadeSpec))
+                (slideInHorizontally(animationSpec = ExpressiveMotion.defaultSpatial()) { (it * 0.12f * direction).toInt() } +
+                    fadeIn(animationSpec = ExpressiveMotion.fastEffects())) togetherWith
+                    (slideOutHorizontally(animationSpec = ExpressiveMotion.defaultSpatial()) { (-it * 0.12f * direction).toInt() } +
+                        fadeOut(animationSpec = ExpressiveMotion.fastEffects()))
             },
             label = "librarySubTab"
         ) { tab ->
@@ -290,21 +290,10 @@ fun LibraryScreen(
                                             )
                                             if (item.progressFraction > 0f) {
                                                 Spacer(modifier = Modifier.height(6.dp))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(3.dp)
-                                                        .clip(RoundedCornerShape(100))
-                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth(item.progressFraction)
-                                                            .height(3.dp)
-                                                            .clip(RoundedCornerShape(100))
-                                                            .background(MaterialTheme.colorScheme.primary)
-                                                    )
-                                                }
+                                                WavyLinearProgressIndicator(
+                                                    progress = item.progressFraction,
+                                                    animateWave = false
+                                                )
                                             }
                                         }
                                         IconButton(
@@ -766,21 +755,10 @@ fun LibraryScreen(
                                             )
                                             if (isDownloading && item.totalBytes > 0L) {
                                                 Spacer(modifier = Modifier.height(6.dp))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(3.dp)
-                                                        .clip(RoundedCornerShape(100))
-                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth(item.progressFraction)
-                                                            .height(3.dp)
-                                                            .clip(RoundedCornerShape(100))
-                                                            .background(MaterialTheme.colorScheme.primary)
-                                                    )
-                                                }
+                                                WavyLinearProgressIndicator(
+                                                    progress = item.progressFraction,
+                                                    animateWave = true
+                                                )
                                             }
                                         }
 

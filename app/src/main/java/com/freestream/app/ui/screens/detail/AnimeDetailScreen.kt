@@ -84,6 +84,7 @@ import com.freestream.app.data.remote.EpisodeSummary
 import com.freestream.app.data.remote.StreamExtractor
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
+import com.freestream.app.ui.components.ExpressivePressSurface
 import com.freestream.app.ui.components.IosAlertDialog
 import com.freestream.app.ui.components.SectionHeader
 import com.freestream.app.ui.components.SettingsCardPosition
@@ -357,72 +358,133 @@ fun AnimeDetailScreen(
                         }
                     }
 
-                    // Primary CTA + Favorite Button
+                    // Primary Material 3 Expressive Split Button (Watch + Batch Download) + Favorite Button
                     item {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Button(
-                                onClick = {
-                                    primaryEpisode?.let { ep ->
-                                        onEpisodeClick(anime.slug, ep.id)
-                                    }
-                                },
-                                enabled = primaryEpisode != null,
+                            // Split Button Group (2.dp inner gap, pill outer corners, 6.dp inner corners)
+                            Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp),
-                                shape = RoundedCornerShape(100),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                val buttonText = when {
-                                    primaryEpisode == null -> "Belum Ada Episode"
-                                    history != null -> "Lanjut Episode ${primaryEpisode.formattedNumber}"
-                                    else -> "Tonton Episode ${primaryEpisode.formattedNumber}"
+                                Surface(
+                                    onClick = {
+                                        primaryEpisode?.let { ep ->
+                                            onEpisodeClick(anime.slug, ep.id)
+                                        }
+                                    },
+                                    enabled = primaryEpisode != null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize(),
+                                    shape = if (sortedEpisodes.isNotEmpty()) {
+                                        RoundedCornerShape(
+                                            topStart = 25.dp,
+                                            bottomStart = 25.dp,
+                                            topEnd = 6.dp,
+                                            bottomEnd = 6.dp
+                                        )
+                                    } else {
+                                        CircleShape
+                                    },
+                                    color = if (primaryEpisode != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (primaryEpisode != null) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        val buttonText = when {
+                                            primaryEpisode == null -> "Belum Ada Episode"
+                                            history != null -> "Lanjut Ep. ${primaryEpisode.formattedNumber}"
+                                            else -> "Tonton Ep. ${primaryEpisode.formattedNumber}"
+                                        }
+                                        Text(
+                                            text = buttonText,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = buttonText,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+
+                                if (sortedEpisodes.isNotEmpty()) {
+                                    Surface(
+                                        onClick = { showBatchSheet = true },
+                                        modifier = Modifier
+                                            .width(52.dp)
+                                            .fillMaxSize(),
+                                        shape = RoundedCornerShape(
+                                            topStart = 6.dp,
+                                            bottomStart = 6.dp,
+                                            topEnd = 25.dp,
+                                            bottomEnd = 25.dp
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DownloadForOffline,
+                                                contentDescription = "Unduh Batch",
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
-                            Surface(
+                            ExpressivePressSurface(
                                 onClick = { viewModel.toggleFavorite() },
                                 modifier = Modifier.size(50.dp),
-                                shape = CircleShape,
-                                color = if (isFavorite) {
+                                containerColor = if (isFavorite) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
                                     surfaceCardColor
-                                }
+                                },
+                                contentColor = if (isFavorite) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                normalRadius = 25.dp,
+                                pressedRadius = 14.dp
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
                                         imageVector = if (isFavorite) {
                                             Icons.Rounded.Bookmark
                                         } else {
                                             Icons.Rounded.BookmarkBorder
                                         },
-                                        contentDescription = "Favorit",
-                                        tint = if (isFavorite) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
+                                        contentDescription = "Favorit"
                                     )
                                 }
                             }
