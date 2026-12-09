@@ -86,6 +86,7 @@ import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.ExpressivePressSurface
 import com.freestream.app.ui.components.IosAlertDialog
+import com.freestream.app.ui.components.ProgressiveBlurImage
 import com.freestream.app.ui.components.SectionHeader
 import com.freestream.app.ui.components.SettingsCardPosition
 import com.freestream.app.ui.components.SettingsCardSurface
@@ -274,11 +275,12 @@ fun AnimeDetailScreen(
                                 .fillMaxWidth()
                                 .height(420.dp)
                         ) {
-                            AsyncImage(
+                            ProgressiveBlurImage(
                                 model = anime.poster,
                                 contentDescription = anime.displayTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                blurStartFraction = 0.44f,
+                                blurRadius = 22.dp
                             )
 
                             Box(
@@ -287,9 +289,9 @@ fun AnimeDetailScreen(
                                     .background(
                                         Brush.verticalGradient(
                                             colorStops = arrayOf(
-                                                0.0f to Color.Black.copy(alpha = 0.45f),
-                                                0.45f to Color.Black.copy(alpha = 0.25f),
-                                                0.78f to pageBackground.copy(alpha = 0.85f),
+                                                0.0f to Color.Black.copy(alpha = 0.40f),
+                                                0.45f to Color.Black.copy(alpha = 0.16f),
+                                                0.78f to pageBackground.copy(alpha = 0.78f),
                                                 1.0f to pageBackground
                                             )
                                         )

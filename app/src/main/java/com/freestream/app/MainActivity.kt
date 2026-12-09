@@ -26,9 +26,17 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Explore
@@ -74,7 +82,13 @@ import com.freestream.app.ui.screens.settings.AboutScreen
 import com.freestream.app.ui.screens.settings.SettingsScreen
 import com.freestream.app.ui.theme.ExpressiveMotion
 import com.freestream.app.ui.theme.FreeStreamTheme
+import com.freestream.app.ui.theme.LocalIsDarkTheme
 import com.freestream.app.updater.UpdateManager
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 class MainActivity : ComponentActivity() {
 
@@ -431,8 +445,13 @@ private fun FreeStreamRoot(
                     pendingExploreGenre = null
                 }
 
+                val hazeState = remember { HazeState() }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     AnimatedContent(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .hazeSource(state = hazeState),
                         targetState = selectedTab,
                         transitionSpec = {
                             val direction = if (targetState > initialState) 1 else -1
@@ -477,6 +496,47 @@ private fun FreeStreamRoot(
                             )
                         }
                     }
+
+                    val navScrimBase = if (LocalIsDarkTheme.current) {
+                        MaterialTheme.colorScheme.background
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    }
+
+                    // True GPU Progressive Blur behind status bar (top=100% blur -> bottom=0% blur)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .hazeEffect(state = hazeState) {
+                                backgroundColor = navScrimBase
+                                blurRadius = 18.dp
+                                progressive = HazeProgressive.verticalGradient(
+                                    startIntensity = 1f,
+                                    endIntensity = 0f
+                                )
+                                tints = listOf(HazeTint(navScrimBase.copy(alpha = 0.28f)))
+                            }
+                            .statusBarsPadding()
+                            .height(24.dp)
+                    )
+
+                    // True GPU Progressive Blur behind floating capsule navbar (top=0% blur -> bottom=100% blur)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(112.dp)
+                            .hazeEffect(state = hazeState) {
+                                backgroundColor = navScrimBase
+                                blurRadius = 18.dp
+                                progressive = HazeProgressive.verticalGradient(
+                                    startIntensity = 0f,
+                                    endIntensity = 1f
+                                )
+                                tints = listOf(HazeTint(navScrimBase.copy(alpha = 0.24f)))
+                            }
+                    )
 
                     IosGlassTabBar(
                         items = tabItems,

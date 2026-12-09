@@ -14,8 +14,8 @@ android {
         applicationId = "com.freestream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.7.1"
+        versionCode = 31
+        versionName = "1.7.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://api.aniverse.nl/\"")
@@ -83,6 +83,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.haze)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

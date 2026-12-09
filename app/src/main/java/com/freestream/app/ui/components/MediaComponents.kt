@@ -1,5 +1,6 @@
 package com.freestream.app.ui.components
 
+import android.os.Build
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,9 +44,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -517,6 +523,68 @@ fun ErrorStateCard(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text("Coba Lagi")
+        }
+    }
+}
+
+/**
+ * Progressive Blur Image:
+ * Renders a sharp image on top and smoothly fades into a GPU-accelerated blurred layer
+ * toward the bottom (Android 12+ RenderEffect; graceful no-blur fallback on Android < 12).
+ */
+@Composable
+fun ProgressiveBlurImage(
+    model: Any?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    imageModifier: Modifier = Modifier,
+    blurStartFraction: Float = 0.42f,
+    blurRadius: Dp = 20.dp
+) {
+    Box(modifier = modifier) {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(imageModifier)
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val clampedStart = blurStartFraction.coerceIn(0f, 0.85f)
+            val midStop = (clampedStart + (1f - clampedStart) * 0.45f).coerceIn(0f, 1f)
+            val alphaMaskBrush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.Transparent,
+                    clampedStart to Color.Transparent,
+                    midStop to Color.Black.copy(alpha = 0.55f),
+                    1.0f to Color.Black
+                )
+            )
+
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(imageModifier)
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = alphaMaskBrush,
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                    .blur(
+                        radius = blurRadius,
+                        edgeTreatment = BlurredEdgeTreatment.Rectangle
+                    )
+            )
         }
     }
 }

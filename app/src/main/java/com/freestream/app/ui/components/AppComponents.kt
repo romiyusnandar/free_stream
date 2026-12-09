@@ -538,11 +538,11 @@ fun IosGlassTabBar(
     val colorScheme = MaterialTheme.colorScheme
     val capsuleShape = CircleShape
 
-    // Clean matte floating capsule matching reference style, synced with Material You system palette
+    // Clean translucent floating capsule matching reference style, synced with Material You system palette
     val containerColor = if (isDark) {
-        colorScheme.surfaceContainerLow
+        colorScheme.surfaceContainerLow.copy(alpha = 0.82f)
     } else {
-        colorScheme.surfaceContainerLowest
+        colorScheme.surfaceContainerLowest.copy(alpha = 0.85f)
     }
 
     val containerBorderColor = if (isDark) {
