@@ -362,6 +362,21 @@ fun PlayerScreen(
         exoPlayer?.setPlaybackSpeed(uiState.playbackSpeed)
     }
 
+    // Pause active online playback immediately if Wi-Fi drops and switches to cellular mid-stream
+    LaunchedEffect(uiState.isPausedForCellularMidPlayback, exoPlayer, hostedWebView) {
+        if (uiState.isPausedForCellularMidPlayback) {
+            exoPlayer?.pause()
+            hostedWebView?.onPause()
+        }
+    }
+
+    // Re-check cellular status whenever user expands mini-player back to full screen
+    LaunchedEffect(isMiniPlayer) {
+        if (!isMiniPlayer) {
+            viewModel.checkCellularMidPlayback()
+        }
+    }
+
     LaunchedEffect(exoPlayer) {
         if (exoPlayer == null) return@LaunchedEffect
         isExoBuffering = true
@@ -1248,6 +1263,16 @@ fun PlayerScreen(
                     }
                 }
 
+                uiState.pendingCellularStream != null -> {
+                    if (progress < 0.3f) {
+                        Text(
+                            text = "Menunggu konfirmasi data seluler...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
                 else -> {
                     if (progress < 0.3f) {
                         Text(
@@ -1434,6 +1459,32 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    val showCellularDialog = (uiState.pendingCellularStream != null || uiState.isPausedForCellularMidPlayback) && !isInPipMode
+    if (showCellularDialog) {
+        val wasMidPlayback = uiState.isPausedForCellularMidPlayback
+        IosAlertDialog(
+            title = if (wasMidPlayback) "Wi-Fi Terputus • Data Seluler" else "Menggunakan Data Seluler",
+            message = if (wasMidPlayback) {
+                "Koneksi Wi-Fi terputus dan perangkat beralih ke data seluler. Tetap lanjutkan streaming menggunakan kuota?"
+            } else {
+                "Kamu sedang tidak terhubung ke Wi-Fi. Tetap lanjutkan streaming video menggunakan kuota data seluler?"
+            },
+            confirmText = "Lanjutkan",
+            dismissText = "Batal",
+            onConfirm = {
+                viewModel.confirmCellularPlayback()
+                if (wasMidPlayback) {
+                    exoPlayer?.play()
+                    hostedWebView?.onResume()
+                }
+            },
+            onDismiss = {
+                viewModel.dismissCellularWarning()
+                onCloseClick()
+            }
+        )
     }
 
     if (showReportDialog && !isInPipMode) {

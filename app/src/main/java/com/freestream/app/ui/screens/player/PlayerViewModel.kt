@@ -1,10 +1,15 @@
 package com.freestream.app.ui.screens.player
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.freestream.app.data.download.EpisodeDownloadManager
+import com.freestream.app.data.local.AppPreferences
 import com.freestream.app.data.local.DownloadedEpisodeEntity
 import com.freestream.app.data.remote.AnimeDetail
 import com.freestream.app.data.remote.EpisodeSummary
@@ -32,6 +37,8 @@ data class PlayerUiState(
     val selectedStream: StreamSource? = null,
     val resolvedPlayback: ResolvedPlayback? = null,
     val isPlayingFromLocalStorage: Boolean = false,
+    val pendingCellularStream: StreamSource? = null,
+    val isPausedForCellularMidPlayback: Boolean = false,
     val resumePositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val ascendingOrder: Boolean = false,
@@ -63,9 +70,114 @@ class PlayerViewModel(
 
     private var resolveJob: Job? = null
     private var latestKnownPositionMs: Long = 0L
+    private var hasConfirmedCellularForSession: Boolean = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
+        registerCellularNetworkMonitor()
         loadEpisode(initialEpisodeId)
+    }
+
+    private fun registerCellularNetworkMonitor() {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                checkCellularMidPlayback()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                checkCellularMidPlayback()
+            }
+
+            override fun onLost(network: Network) {
+                // Wi-Fi dropped; active network may now switch to cellular
+                checkCellularMidPlayback()
+            }
+        }
+        runCatching {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        val cb = networkCallback ?: return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        runCatching { cm?.unregisterNetworkCallback(cb) }
+        networkCallback = null
+    }
+
+    private fun isOnCellularNetwork(): Boolean {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(false)
+    }
+
+    private fun isOnWifiOrEthernet(): Boolean {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Checks whether an already-running online playback has switched onto cellular data
+     * (e.g., Wi-Fi dropped mid-stream or user resumed same episode from mini-player on cellular).
+     * Automatically re-arms the protection whenever Wi-Fi/Ethernet reconnects.
+     */
+    fun checkCellularMidPlayback() {
+        if (isOnWifiOrEthernet()) {
+            hasConfirmedCellularForSession = false
+            return
+        }
+        val state = _uiState.value
+        if (!AppPreferences.warnCellularDataState.value) return
+        if (hasConfirmedCellularForSession) return
+        if (state.isPlayingFromLocalStorage) return
+        if (state.pendingCellularStream != null) return
+        if (state.resolvedPlayback == null) return
+        if (isOnCellularNetwork()) {
+            _uiState.update { it.copy(isPausedForCellularMidPlayback = true) }
+        }
+    }
+
+    fun confirmCellularPlayback() {
+        val state = _uiState.value
+        hasConfirmedCellularForSession = true
+        val pending = state.pendingCellularStream
+        _uiState.update {
+            it.copy(
+                pendingCellularStream = null,
+                isPausedForCellularMidPlayback = false
+            )
+        }
+        if (pending != null) {
+            resolveStream(pending)
+        }
+    }
+
+    fun dismissCellularWarning() {
+        _uiState.update {
+            it.copy(
+                pendingCellularStream = null,
+                isPausedForCellularMidPlayback = false
+            )
+        }
     }
 
     private fun isLocalUri(url: String): Boolean {
@@ -414,7 +526,21 @@ class PlayerViewModel(
                 it.copy(
                     isResolvingStream = false,
                     isPlayingFromLocalStorage = true,
+                    pendingCellularStream = null,
                     resolvedPlayback = ResolvedPlayback.NativeVideo(videoUrl = stream.url)
+                )
+            }
+            return
+        }
+        if (AppPreferences.warnCellularDataState.value &&
+            !hasConfirmedCellularForSession &&
+            isOnCellularNetwork()
+        ) {
+            _uiState.update {
+                it.copy(
+                    isResolvingStream = false,
+                    isPlayingFromLocalStorage = false,
+                    pendingCellularStream = stream
                 )
             }
             return
@@ -423,7 +549,8 @@ class PlayerViewModel(
             _uiState.update {
                 it.copy(
                     isResolvingStream = true,
-                    isPlayingFromLocalStorage = false
+                    isPlayingFromLocalStorage = false,
+                    pendingCellularStream = null
                 )
             }
             val resolved = StreamExtractor.resolve(stream.url)

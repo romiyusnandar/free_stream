@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
@@ -102,6 +103,7 @@ fun SettingsScreen(
     val titleLanguage by AppPreferences.titleLanguageState
     val isPipEnabled by AppPreferences.pipEnabledState
     val isAutoNextEnabled by AppPreferences.autoNextEnabledState
+    val warnCellularData by AppPreferences.warnCellularDataState
 
     var cacheSizeBytes by remember { mutableLongStateOf(0L) }
 
@@ -255,7 +257,7 @@ fun SettingsScreen(
             }
 
             SettingsCardSurface(
-                position = SettingsCardPosition.BOTTOM,
+                position = SettingsCardPosition.MIDDLE,
                 onClick = { AppPreferences.setAutoNextEnabled(context, !isAutoNextEnabled) }
             ) {
                 SettingsSwitchRow(
@@ -264,6 +266,19 @@ fun SettingsScreen(
                     subtitle = "Lanjut otomatis ke episode berikutnya",
                     checked = isAutoNextEnabled,
                     onCheckedChange = { AppPreferences.setAutoNextEnabled(context, it) }
+                )
+            }
+
+            SettingsCardSurface(
+                position = SettingsCardPosition.BOTTOM,
+                onClick = { AppPreferences.setWarnCellularData(context, !warnCellularData) }
+            ) {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.SignalCellularAlt,
+                    title = "Peringatan data seluler",
+                    subtitle = "Tanyakan sebelum streaming memakai kuota seluler",
+                    checked = warnCellularData,
+                    onCheckedChange = { AppPreferences.setWarnCellularData(context, it) }
                 )
             }
         }
