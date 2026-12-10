@@ -263,6 +263,7 @@ fun PlayerScreen(
                 url = webEmbed.embedUrl,
                 onProgressChanged = { webLoadProgress = it },
                 onEnterFullscreen = { view, callback ->
+                    if (isMiniPlayer) onExpandClick()
                     webCustomView = view
                     webCustomViewCallback = callback
                     activity?.let { act ->
@@ -478,9 +479,10 @@ fun PlayerScreen(
         setSystemFullscreen(fullscreen)
     }
 
-    // Pressing system Back minimizes the full player into YouTube-style mini-player.
-    // Conditionally composed so expanding from mini-player always re-registers on top of BackDispatcher.
-    if (!isMiniPlayer && !isInPipMode) {
+    // Pressing system Back exits fullscreen first, then minimizes full player into mini-player.
+    // Conditionally composed so expanding from mini-player or entering web fullscreen always re-registers on top.
+    val isWebFullscreen = webCustomView != null
+    if ((!isMiniPlayer && !isInPipMode) || isWebFullscreen) {
         BackHandler {
             when {
                 webCustomView != null -> exitWebFullscreen()
@@ -511,9 +513,9 @@ fun PlayerScreen(
         )
     }
 
-    val progress = if (isInPipMode) 0f else collapseAnim.value.coerceIn(0f, 1f)
-    val isFullyMinimized = progress >= 0.99f && isMiniPlayer && !isInPipMode
-    val expandedVideoOnly = isNativeFullscreen || isInPipMode
+    val progress = if (isInPipMode || isWebFullscreen) 0f else collapseAnim.value.coerceIn(0f, 1f)
+    val isFullyMinimized = progress >= 0.99f && isMiniPlayer && !isInPipMode && !isWebFullscreen
+    val expandedVideoOnly = isNativeFullscreen || isWebFullscreen || isInPipMode
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val fullWidth = maxWidth
@@ -1268,11 +1270,12 @@ fun PlayerScreen(
             }
         }
 
-        // WebView Fullscreen overlay kept ABOVE the live WebView so Compose never destroys WebView on fullscreen
+        // WebView Fullscreen overlay kept ABOVE LAYER 3 (zIndex 10f > 2f) so the black player container never blocks it
         if (webCustomView != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(10f)
                     .background(Color.Black)
             ) {
                 AndroidView(
