@@ -262,6 +262,9 @@ fun PlayerScreen(
                 context = context,
                 url = webEmbed.embedUrl,
                 onProgressChanged = { webLoadProgress = it },
+                onSniffedHlsStream = { m3u8Url, referer ->
+                    viewModel.upgradeToNativeHls(m3u8Url, referer)
+                },
                 onEnterFullscreen = { view, callback ->
                     if (isMiniPlayer) onExpandClick()
                     webCustomView = view
@@ -1925,10 +1928,15 @@ private fun createConfiguredWebView(
     context: android.content.Context,
     url: String,
     onProgressChanged: (Int) -> Unit,
+    onSniffedHlsStream: (m3u8Url: String, referer: String?) -> Unit,
     onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onExitFullscreen: () -> Unit
 ): WebView {
-    val allowedBase = extractBaseDomain(Uri.parse(url).host.orEmpty())
+    var allowedBase = extractBaseDomain(Uri.parse(url).host.orEmpty())
+    var hasFinishedInitialLoad = false
+    var hasSniffedHls = false
+    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     return WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1966,6 +1974,20 @@ private fun createConfiguredWebView(
                         ByteArrayInputStream(ByteArray(0))
                     )
                 }
+                // Sniff direct HLS (.m3u8) playlist to seamlessly upgrade to ad-free native ExoPlayer
+                if (!hasSniffedHls &&
+                    reqUrl.startsWith("http") &&
+                    reqUrl.lowercase().contains(".m3u8") &&
+                    !isBlockedAdRequest(reqUrl)
+                ) {
+                    hasSniffedHls = true
+                    val referer = request?.requestHeaders?.get("Referer")
+                        ?: request?.requestHeaders?.get("referer")
+                        ?: if (allowedBase.isNotBlank()) "https://$allowedBase/" else null
+                    mainHandler.post {
+                        onSniffedHlsStream(reqUrl, referer)
+                    }
+                }
                 return super.shouldInterceptRequest(view, request)
             }
 
@@ -1979,6 +2001,16 @@ private fun createConfiguredWebView(
                 val targetHost = request?.url?.host.orEmpty()
                 val targetBase = extractBaseDomain(targetHost)
 
+                // Allow initial server-side mirror redirect (e.g. odvidhide.com -> vidhigh-play.com)
+                if (request?.isForMainFrame == true &&
+                    !hasFinishedInitialLoad &&
+                    request.isRedirect &&
+                    targetBase.isNotBlank()
+                ) {
+                    allowedBase = targetBase
+                    return false
+                }
+
                 if (request?.isForMainFrame == true &&
                     allowedBase.isNotBlank() &&
                     targetBase.isNotBlank() &&
@@ -1991,6 +2023,7 @@ private fun createConfiguredWebView(
 
             override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                 super.onPageFinished(view, finishedUrl)
+                hasFinishedInitialLoad = true
                 view?.evaluateJavascript(BLOCK_POPUP_JS, null)
             }
         }

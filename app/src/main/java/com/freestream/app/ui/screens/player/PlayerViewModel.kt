@@ -180,6 +180,23 @@ class PlayerViewModel(
         }
     }
 
+    /**
+     * Upgrades an active WebEmbed playback to native ExoPlayer when WebView intercepts
+     * a direct HLS (.m3u8) master playlist URL (e.g., VidHide/VidHigh SPA player).
+     */
+    fun upgradeToNativeHls(m3u8Url: String, referer: String?) {
+        val current = _uiState.value.resolvedPlayback
+        if (current !is ResolvedPlayback.WebEmbed) return
+        _uiState.update {
+            it.copy(
+                resolvedPlayback = ResolvedPlayback.NativeVideo(
+                    videoUrl = m3u8Url,
+                    referer = referer
+                )
+            )
+        }
+    }
+
     private fun isLocalUri(url: String): Boolean {
         return url.startsWith("content://") || url.startsWith("file://")
     }

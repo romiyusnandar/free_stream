@@ -63,16 +63,24 @@ object StreamExtractor {
             }
         }
 
-        // 2. VidHide / EarnVids: unpack Dean Edwards JS to extract direct HLS master.m3u8 (100% ad-free)
+        // 2. VidHide / EarnVids: follow redirects, unpack Dean Edwards JS if present,
+        // or return final redirected URL so WebView doesn't block cross-domain mirror redirects
         if (lower.contains("vidhide") || lower.contains("earnvids")) {
-            val extracted = runCatching { extractVidHideVideoUrl(embedUrl) }.getOrNull()
+            val (finalUrl, html) = runCatching { fetchHtmlWithFinalUrl(embedUrl) }.getOrNull()
+                ?: (embedUrl to null)
+            val extracted = if (!html.isNullOrBlank()) {
+                runCatching { extractVidHideFromHtml(finalUrl, html) }.getOrNull()
+            } else {
+                null
+            }
             if (!extracted.isNullOrBlank() && extracted.startsWith("http")) {
-                val host = Uri.parse(embedUrl).host.orEmpty()
+                val host = Uri.parse(finalUrl).host.orEmpty()
                 return@withContext ResolvedPlayback.NativeVideo(
                     videoUrl = extracted,
                     referer = if (host.isNotBlank()) "https://$host/" else null
                 )
             }
+            return@withContext ResolvedPlayback.WebEmbed(finalUrl)
         }
 
         ResolvedPlayback.WebEmbed(embedUrl)
@@ -229,6 +237,10 @@ object StreamExtractor {
     }
 
     private fun fetchHtml(url: String): String? {
+        return fetchHtmlWithFinalUrl(url).second
+    }
+
+    private fun fetchHtmlWithFinalUrl(url: String): Pair<String, String?> {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
@@ -236,8 +248,9 @@ object StreamExtractor {
             .build()
 
         return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            response.body?.string()
+            val finalUrl = response.request.url.toString()
+            if (!response.isSuccessful) return finalUrl to null
+            finalUrl to response.body?.string()
         }
     }
 
@@ -264,7 +277,12 @@ object StreamExtractor {
     }
 
     private fun extractVidHideVideoUrl(embedUrl: String): String? {
-        val html = fetchHtml(embedUrl) ?: return null
+        val (finalUrl, html) = fetchHtmlWithFinalUrl(embedUrl)
+        if (html.isNullOrBlank()) return null
+        return extractVidHideFromHtml(finalUrl, html)
+    }
+
+    private fun extractVidHideFromHtml(embedUrl: String, html: String): String? {
         val match = packerRegex.find(html) ?: return null
         val payload = match.groupValues[1]
         val radix = match.groupValues[2].toIntOrNull() ?: return null
