@@ -57,7 +57,6 @@ import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ContinueWatchingCard
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.ExpressivePressSurface
-import com.freestream.app.ui.components.ProgressiveBlurImage
 import com.freestream.app.ui.components.SectionHeader
 import com.freestream.app.ui.components.ShimmerBox
 import com.freestream.app.ui.theme.AppleGold
@@ -365,20 +364,20 @@ private fun FeaturedSpotlightPager(
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    ProgressiveBlurImage(
+                    AsyncImage(
                         model = anime.poster,
                         contentDescription = anime.displayTitle,
-                        modifier = Modifier.fillMaxSize(),
-                        imageModifier = Modifier.graphicsLayer {
-                            scaleX = 1.12f
-                            scaleY = 1.12f
-                            translationX = pageOffset * 84f
-                        },
-                        blurStartFraction = 0.42f,
-                        blurRadius = 20.dp
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.12f
+                                scaleY = 1.12f
+                                translationX = pageOffset * 84f
+                            }
                     )
 
-                    // Subtle dark scrim over progressive blur for crisp text readability
+                    // Bottom cinematic gradient
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -386,9 +385,9 @@ private fun FeaturedSpotlightPager(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
-                                        0.48f to Color.Black.copy(alpha = 0.10f),
-                                        0.78f to Color.Black.copy(alpha = 0.58f),
-                                        1.0f to Color.Black.copy(alpha = 0.84f)
+                                        0.45f to Color.Black.copy(alpha = 0.12f),
+                                        0.78f to Color.Black.copy(alpha = 0.78f),
+                                        1.0f to Color.Black.copy(alpha = 0.94f)
                                     )
                                 )
                             )

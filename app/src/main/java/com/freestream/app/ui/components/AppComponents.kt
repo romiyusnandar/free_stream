@@ -538,17 +538,11 @@ fun IosGlassTabBar(
     val colorScheme = MaterialTheme.colorScheme
     val capsuleShape = CircleShape
 
-    // Clean translucent floating capsule matching reference style, synced with Material You system palette
+    // Clean matte floating capsule matching reference style, synced with Material You system palette
     val containerColor = if (isDark) {
-        colorScheme.surfaceContainerLow.copy(alpha = 0.82f)
+        colorScheme.surfaceContainerHigh
     } else {
-        colorScheme.surfaceContainerLowest.copy(alpha = 0.85f)
-    }
-
-    val containerBorderColor = if (isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        colorScheme.outlineVariant.copy(alpha = 0.72f)
+        colorScheme.surfaceContainerLowest
     }
 
     val activePillColor = if (isDark) {
@@ -565,9 +559,9 @@ fun IosGlassTabBar(
     }
 
     val shadowColor = if (isDark) {
-        Color.Black.copy(alpha = 0.55f)
+        Color.Black.copy(alpha = 0.45f)
     } else {
-        Color.Black.copy(alpha = 0.12f)
+        Color.Black.copy(alpha = 0.14f)
     }
 
     Box(
@@ -581,7 +575,7 @@ fun IosGlassTabBar(
                 .fillMaxWidth()
                 .height(64.dp)
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = 12.dp,
                     shape = capsuleShape,
                     ambientColor = shadowColor,
                     spotColor = shadowColor,
@@ -589,11 +583,6 @@ fun IosGlassTabBar(
                 )
                 .clip(capsuleShape)
                 .background(containerColor)
-                .border(
-                    width = 1.dp,
-                    color = containerBorderColor,
-                    shape = capsuleShape
-                )
                 .padding(5.dp)
         ) {
             val safeIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))

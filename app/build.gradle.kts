@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,20 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+val resolvedApiBaseUrl: String = (
+    (project.findProperty("API_BASE_URL") as? String)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("API_BASE_URL")?.takeIf { it.isNotBlank() }
+        ?: localProps.getProperty("API_BASE_URL")?.takeIf { it.isNotBlank() }
+        ?: error("API_BASE_URL is not configured. Set it in local.properties or API_BASE_URL env/secret.")
+).let { url -> if (url.endsWith("/")) url else "$url/" }
 
 android {
     namespace = "com.freestream.app"
@@ -14,11 +30,11 @@ android {
         applicationId = "com.freestream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 31
-        versionName = "1.7.2"
+        versionCode = 32
+        versionName = "1.7.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "API_BASE_URL", "\"https://api.aniverse.nl/\"")
+        buildConfigField("String", "API_BASE_URL", "\"$resolvedApiBaseUrl\"")
     }
 
     buildTypes {
@@ -83,7 +99,6 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.ui)
-    implementation(libs.haze)
 
     debugImplementation(libs.androidx.ui.tooling)
 }
