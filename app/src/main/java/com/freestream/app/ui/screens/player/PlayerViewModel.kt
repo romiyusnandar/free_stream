@@ -512,19 +512,26 @@ class PlayerViewModel(
         _uiState.update { it.copy(playbackSpeed = speed) }
     }
 
-    fun savePlaybackProgress(positionMs: Long, durationMs: Long) {
+    fun savePlaybackProgress(
+        positionMs: Long,
+        durationMs: Long,
+        expectedEpisodeId: String? = null
+    ) {
         if (positionMs < 0L || durationMs <= 0L) return
-        latestKnownPositionMs = positionMs
         val anime = _uiState.value.anime ?: return
         val ep = _uiState.value.currentEpisode ?: return
-        viewModelScope.launch {
-            repository.updatePlaybackProgress(
-                animeSlug = anime.slug,
-                episodeId = ep.id,
-                positionMs = positionMs,
-                durationMs = durationMs
-            )
-        }
+        if (expectedEpisodeId != null && ep.id != expectedEpisodeId) return
+        latestKnownPositionMs = positionMs
+        repository.saveWatchProgressAsync(
+            animeSlug = anime.slug,
+            animeTitle = anime.displayTitle,
+            animePoster = anime.poster,
+            episodeId = ep.id,
+            episodeNumber = ep.episodeNumber,
+            episodeTitle = ep.title,
+            positionMs = positionMs,
+            durationMs = durationMs
+        )
     }
 
     fun playNextEpisodeIfAvailable(): Boolean {

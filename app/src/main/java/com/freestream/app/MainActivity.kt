@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
     private var pendingUpdateDialog: UpdateManager.UpdateInfo? by mutableStateOf(null)
 
     private var isInPipMode by mutableStateOf(false)
+    private var pipDismissNonce by mutableIntStateOf(0)
     private var isPipEligible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -122,6 +124,7 @@ class MainActivity : ComponentActivity() {
                     repository = repository,
                     appVersion = currentAppVersion(),
                     isInPipMode = isInPipMode,
+                    pipDismissNonce = pipDismissNonce,
                     onPipEligibleChanged = { eligible -> isPipEligible = eligible },
                     onRequestEnterPip = { enterPipIfPossible() },
                     isAutoUpdateEnabled = isAutoUpdateEnabled,
@@ -172,6 +175,11 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            // PiP window was dismissed (X button / dragged away) while in another app.
+            // Close the active player overlay cleanly after ON_STOP has saved progress.
+            pipDismissNonce++
+        }
     }
 
     private fun enterPipIfPossible() {
@@ -319,6 +327,7 @@ private fun FreeStreamRoot(
     repository: AnimeRepository,
     appVersion: String,
     isInPipMode: Boolean,
+    pipDismissNonce: Int,
     onPipEligibleChanged: (Boolean) -> Unit,
     onRequestEnterPip: () -> Unit,
     isAutoUpdateEnabled: Boolean,
@@ -341,7 +350,17 @@ private fun FreeStreamRoot(
     // Persistent YouTube-style in-app player overlay state
     var activePlayerSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var activePlayerEpisodeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var playerLaunchKey by rememberSaveable { mutableIntStateOf(0) }
     var isMiniPlayer by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(pipDismissNonce) {
+        if (pipDismissNonce > 0) {
+            activePlayerSlug = null
+            activePlayerEpisodeId = null
+            isMiniPlayer = false
+            onPipEligibleChanged(false)
+        }
+    }
 
     val tabItems = listOf(
         IosTabItem(label = "Beranda", icon = Icons.Rounded.PlayCircle),
@@ -355,8 +374,12 @@ private fun FreeStreamRoot(
     }
 
     fun navigateToPlayer(slug: String, episodeId: String) {
+        val isSameActiveEpisode = activePlayerSlug == slug && activePlayerEpisodeId == episodeId
         activePlayerSlug = slug
         activePlayerEpisodeId = episodeId
+        if (!isSameActiveEpisode) {
+            playerLaunchKey++
+        }
         isMiniPlayer = false
     }
 
@@ -529,9 +552,9 @@ private fun FreeStreamRoot(
         val playerEpisodeId = activePlayerEpisodeId
         if (playerSlug != null && playerEpisodeId != null) {
             val appContext = LocalContext.current.applicationContext
-            androidx.compose.runtime.key(playerSlug, playerEpisodeId) {
+            androidx.compose.runtime.key(playerSlug, playerLaunchKey) {
                 val playerVm: PlayerViewModel = viewModel(
-                    key = "player_${playerSlug}_$playerEpisodeId",
+                    key = "player_${playerSlug}_$playerLaunchKey",
                     factory = PlayerViewModel.Factory(appContext, playerSlug, playerEpisodeId, repository)
                 )
                 PlayerScreen(
@@ -541,6 +564,9 @@ private fun FreeStreamRoot(
                     isInPipMode = isInPipMode,
                     onPipEligibleChanged = onPipEligibleChanged,
                     onRequestEnterPip = onRequestEnterPip,
+                    onCurrentEpisodeChanged = { currentEpId ->
+                        activePlayerEpisodeId = currentEpId
+                    },
                     onMinimizeClick = { isMiniPlayer = true },
                     onExpandClick = { isMiniPlayer = false },
                     onCloseClick = {

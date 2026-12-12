@@ -223,6 +223,7 @@ fun PlayerScreen(
     isInPipMode: Boolean,
     onPipEligibleChanged: (Boolean) -> Unit,
     onRequestEnterPip: () -> Unit,
+    onCurrentEpisodeChanged: (String) -> Unit,
     onMinimizeClick: () -> Unit,
     onExpandClick: () -> Unit,
     onCloseClick: () -> Unit
@@ -380,6 +381,16 @@ fun PlayerScreen(
         }
     }
 
+    // Keep MainActivity's saved episode ID in sync whenever the user switches episodes
+    // (Next button, Auto-Next in PiP, or episode list) so Activity recreation never
+    // reloads an older initial episode and overwrites watch history.
+    LaunchedEffect(uiState.currentEpisode?.id) {
+        val currentEpId = uiState.currentEpisode?.id ?: return@LaunchedEffect
+        onCurrentEpisodeChanged(currentEpId)
+    }
+
+    val boundEpisodeId = remember(exoPlayer) { uiState.currentEpisode?.id }
+
     LaunchedEffect(exoPlayer) {
         if (exoPlayer == null) return@LaunchedEffect
         isExoBuffering = true
@@ -388,7 +399,7 @@ fun PlayerScreen(
             val dur = exoPlayer.duration
             val pos = exoPlayer.currentPosition
             if (dur > 0L && pos >= 0L) {
-                viewModel.savePlaybackProgress(pos, dur)
+                viewModel.savePlaybackProgress(pos, dur, boundEpisodeId)
             }
         }
     }
@@ -402,7 +413,7 @@ fun PlayerScreen(
                     val dur = exoPlayer.duration
                     val pos = exoPlayer.currentPosition
                     if (dur > 0L && pos >= 0L) {
-                        viewModel.savePlaybackProgress(pos, dur)
+                        viewModel.savePlaybackProgress(pos, dur, boundEpisodeId)
                     }
                     exoPlayer.pause()
                 }
@@ -415,7 +426,7 @@ fun PlayerScreen(
                     if (playbackState == Player.STATE_ENDED) {
                         val dur = exoPlayer.duration
                         if (dur > 0L) {
-                            viewModel.savePlaybackProgress(dur, dur)
+                            viewModel.savePlaybackProgress(dur, dur, boundEpisodeId)
                         }
                         if (latestAutoNext) {
                             viewModel.playNextEpisodeIfAvailable()
@@ -429,7 +440,7 @@ fun PlayerScreen(
                         val dur = exoPlayer.duration
                         val pos = exoPlayer.currentPosition
                         if (dur > 0L && pos >= 0L) {
-                            viewModel.savePlaybackProgress(pos, dur)
+                            viewModel.savePlaybackProgress(pos, dur, boundEpisodeId)
                         }
                     }
                 }
@@ -441,7 +452,7 @@ fun PlayerScreen(
                 val dur = exoPlayer.duration
                 val pos = exoPlayer.currentPosition
                 if (dur > 0L && pos >= 0L) {
-                    viewModel.savePlaybackProgress(pos, dur)
+                    viewModel.savePlaybackProgress(pos, dur, boundEpisodeId)
                 }
                 exoPlayer.removeListener(listener)
                 exoPlayer.release()

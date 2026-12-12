@@ -14,7 +14,13 @@ import com.freestream.app.data.remote.AniverseApiService
 import com.freestream.app.data.remote.EpisodeDetail
 import com.freestream.app.data.remote.ReportStreamRequest
 import com.freestream.app.data.remote.TodayResponse
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AnimeRepository(
     private val api: AniverseApiService,
@@ -22,6 +28,9 @@ class AnimeRepository(
     private val watchHistoryDao: WatchHistoryDao,
     val downloadDao: DownloadDao
 ) {
+    // Application-lived scope for critical local persistence so Activity/PiP teardown
+    // or ViewModel clearance can never cancel an in-flight watch history write.
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     suspend fun getTopAnime(limit: Int = 12): List<AnimeListItem> = api.getTopAnime(limit)
 
     suspend fun getOngoingAnime(): List<AnimeListItem> = api.getOngoingAnime().ongoing
@@ -104,7 +113,7 @@ class AnimeRepository(
         episodeTitle: String,
         positionMs: Long = 0L,
         durationMs: Long = 0L
-    ) {
+    ) = withContext(NonCancellable + Dispatchers.IO) {
         val existing = watchHistoryDao.getAnimeHistory(animeSlug)
         val preservedPos = if (existing != null && existing.episodeId == episodeId && positionMs == 0L) {
             existing.positionMs
@@ -131,12 +140,43 @@ class AnimeRepository(
         )
     }
 
+    /**
+     * Persists both the active episode and playback progress on an application-lived scope
+     * so closing PiP or destroying the Activity cannot cancel the Room transaction.
+     */
+    fun saveWatchProgressAsync(
+        animeSlug: String,
+        animeTitle: String,
+        animePoster: String,
+        episodeId: String,
+        episodeNumber: Double,
+        episodeTitle: String,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        persistenceScope.launch {
+            watchHistoryDao.upsertHistory(
+                WatchHistoryEntity(
+                    animeSlug = animeSlug,
+                    animeTitle = animeTitle,
+                    animePoster = animePoster,
+                    episodeId = episodeId,
+                    episodeNumber = episodeNumber,
+                    episodeTitle = episodeTitle,
+                    watchedAt = System.currentTimeMillis(),
+                    positionMs = positionMs,
+                    durationMs = durationMs
+                )
+            )
+        }
+    }
+
     suspend fun updatePlaybackProgress(
         animeSlug: String,
         episodeId: String,
         positionMs: Long,
         durationMs: Long
-    ) {
+    ) = withContext(NonCancellable + Dispatchers.IO) {
         watchHistoryDao.updatePlaybackProgress(
             animeSlug = animeSlug,
             episodeId = episodeId,
