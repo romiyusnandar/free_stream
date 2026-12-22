@@ -30,8 +30,8 @@ android {
         applicationId = "com.freestream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.7.6"
+        versionCode = 36
+        versionName = "1.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$resolvedApiBaseUrl\"")

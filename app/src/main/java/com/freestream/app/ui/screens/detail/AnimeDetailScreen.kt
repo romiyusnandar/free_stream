@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -108,6 +109,7 @@ fun AnimeDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val history by viewModel.watchHistory.collectAsStateWithLifecycle()
+    val watchedEpisodeIds by viewModel.watchedEpisodeIds.collectAsStateWithLifecycle()
     val downloadsByEpisodeId by viewModel.downloadsByEpisodeId.collectAsStateWithLifecycle()
     val isQueueingDownload by viewModel.isQueueingDownload.collectAsStateWithLifecycle()
 
@@ -554,11 +556,21 @@ fun AnimeDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Episode (${sortedEpisodes.size})",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
+                            val watchedCount = sortedEpisodes.count { it.id in watchedEpisodeIds }
+                            Column {
+                                Text(
+                                    text = "Episode (${sortedEpisodes.size})",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                if (watchedCount > 0) {
+                                    Text(
+                                        text = "$watchedCount sudah ditonton",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -631,6 +643,7 @@ fun AnimeDetailScreen(
                                         else -> SettingsCardPosition.MIDDLE
                                     }
                                     val isLastWatched = history?.episodeId == ep.id
+                                    val isWatched = ep.id in watchedEpisodeIds || isLastWatched
                                     val downloadState = downloadsByEpisodeId[ep.id]
                                     SettingsCardSurface(
                                         position = position,
@@ -639,7 +652,9 @@ fun AnimeDetailScreen(
                                     ) {
                                         EpisodeListRow(
                                             episode = ep,
+                                            fallbackPoster = anime.poster,
                                             isLastWatched = isLastWatched,
+                                            isWatched = isWatched,
                                             downloadState = downloadState,
                                             onDownloadClick = {
                                                 when (downloadState?.status) {
@@ -1076,10 +1091,20 @@ fun AnimeDetailScreen(
 @Composable
 private fun EpisodeListRow(
     episode: EpisodeSummary,
+    fallbackPoster: String,
     isLastWatched: Boolean,
+    isWatched: Boolean,
     downloadState: DownloadedEpisodeEntity?,
     onDownloadClick: () -> Unit
 ) {
+    var useFallback by remember(episode.thumbnail, fallbackPoster) {
+        mutableStateOf(episode.thumbnail.isBlank())
+    }
+    var imageFailed by remember(episode.thumbnail, fallbackPoster) {
+        mutableStateOf(false)
+    }
+    val activeThumbModel = if (useFallback) fallbackPoster else episode.thumbnail
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1096,14 +1121,35 @@ private fun EpisodeListRow(
                     .width(96.dp)
                     .height(58.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                        )
+                    )
             ) {
-                if (episode.thumbnail.isNotBlank()) {
+                if (!imageFailed && activeThumbModel.isNotBlank()) {
                     AsyncImage(
-                        model = episode.thumbnail,
+                        model = activeThumbModel,
                         contentDescription = episode.title,
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (!useFallback && fallbackPoster.isNotBlank() && fallbackPoster != episode.thumbnail) {
+                                useFallback = true
+                            } else {
+                                imageFailed = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (isWatched) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.22f))
                     )
                 }
                 Box(
@@ -1121,6 +1167,24 @@ private fun EpisodeListRow(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                if (isWatched) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Sudah ditonton",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -1132,13 +1196,23 @@ private fun EpisodeListRow(
                         text = "Episode ${episode.formattedNumber}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (isWatched && !isLastWatched) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
                     )
                     if (isLastWatched) {
                         Text(
                             text = "• Terakhir ditonton",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    } else if (isWatched) {
+                        Text(
+                            text = "• Ditonton",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                         )
                     }
                 }

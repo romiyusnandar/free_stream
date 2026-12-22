@@ -79,6 +79,8 @@ import com.freestream.app.ui.screens.library.LibraryScreen
 import com.freestream.app.ui.screens.library.LibraryViewModel
 import com.freestream.app.ui.screens.player.PlayerScreen
 import com.freestream.app.ui.screens.player.PlayerViewModel
+import com.freestream.app.ui.screens.schedule.ScheduleScreen
+import com.freestream.app.ui.screens.schedule.ScheduleViewModel
 import com.freestream.app.ui.screens.settings.AboutScreen
 import com.freestream.app.ui.screens.settings.SettingsScreen
 import com.freestream.app.ui.theme.ExpressiveMotion
@@ -483,12 +485,14 @@ private fun FreeStreamRoot(
                                 onAnimeClick = ::navigateToDetail,
                                 onResumeEpisodeClick = ::navigateToPlayer,
                                 onExploreClick = { selectedTab = 1 },
-                                onLibraryClick = { selectedTab = 2 }
+                                onLibraryClick = { selectedTab = 2 },
+                                onScheduleClick = { navController.navigate("schedule") }
                             )
 
                             1 -> ExploreScreen(
                                 viewModel = exploreVm,
-                                onAnimeClick = ::navigateToDetail
+                                onAnimeClick = ::navigateToDetail,
+                                onScheduleClick = { navController.navigate("schedule") }
                             )
 
                             2 -> LibraryScreen(
@@ -536,6 +540,17 @@ private fun FreeStreamRoot(
                     onAnimeClick = ::navigateToDetail,
                     onGenreClick = ::navigateToGenreInExplore,
                     onEpisodeClick = ::navigateToPlayer
+                )
+            }
+
+            composable("schedule") {
+                val scheduleVm: ScheduleViewModel = viewModel(
+                    factory = ScheduleViewModel.Factory(repository)
+                )
+                ScheduleScreen(
+                    viewModel = scheduleVm,
+                    onBackClick = { navController.popBackStack() },
+                    onAnimeClick = ::navigateToDetail
                 )
             }
 

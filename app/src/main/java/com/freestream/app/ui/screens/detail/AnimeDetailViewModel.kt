@@ -48,6 +48,11 @@ class AnimeDetailViewModel(
         .observeAnimeHistory(slug)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    val watchedEpisodeIds: StateFlow<Set<String>> = repository
+        .observeWatchedEpisodeIds(slug)
+        .map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     val downloadsByEpisodeId: StateFlow<Map<String, DownloadedEpisodeEntity>> = repository
         .observeAnimeDownloads(slug)
         .map { list -> list.associateBy { it.episodeId } }

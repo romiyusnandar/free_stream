@@ -26,10 +26,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,9 +57,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.freestream.app.data.local.AppPreferences
 import com.freestream.app.ui.components.AnimePosterCard
 import com.freestream.app.ui.components.ErrorStateCard
 import com.freestream.app.ui.components.ExpressiveLoadingIndicator
@@ -103,9 +111,13 @@ private val genreOptions = listOf(
 @Composable
 fun ExploreScreen(
     viewModel: ExploreViewModel,
-    onAnimeClick: (String) -> Unit
+    onAnimeClick: (String) -> Unit,
+    onScheduleClick: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val recentSearches by AppPreferences.recentSearchesState
     val gridState = rememberLazyGridState()
     var showGenreSheet by remember { mutableStateOf(false) }
 
@@ -155,39 +167,68 @@ fun ExploreScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            Surface(
-                onClick = { showGenreSheet = true },
-                shape = CircleShape,
-                color = if (uiState.selectedGenre != null) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    surfaceCardColor
-                }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Surface(
+                    onClick = onScheduleClick,
+                    shape = CircleShape,
+                    color = surfaceCardColor
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FilterList,
-                        contentDescription = "Filter Genre",
-                        tint = if (uiState.selectedGenre != null) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = uiState.selectedGenre ?: "Genre",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (uiState.selectedGenre != null) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = "Jadwal Rilis",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Jadwal",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { showGenreSheet = true },
+                    shape = CircleShape,
+                    color = if (uiState.selectedGenre != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        surfaceCardColor
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterList,
+                            contentDescription = "Filter Genre",
+                            tint = if (uiState.selectedGenre != null) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = uiState.selectedGenre ?: "Genre",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (uiState.selectedGenre != null) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -226,6 +267,16 @@ fun ExploreScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            val trimmed = uiState.query.trim()
+                            if (trimmed.isNotBlank()) {
+                                AppPreferences.addRecentSearch(context, trimmed)
+                            }
+                            focusManager.clearFocus()
+                        }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -244,7 +295,83 @@ fun ExploreScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Recent Search History (shown when search bar is empty)
+        if (uiState.query.isBlank() && recentSearches.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pencarian Terakhir",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Hapus semua",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { AppPreferences.clearRecentSearches(context) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(recentSearches, key = { "recent_$it" }) { recentQuery ->
+                        Surface(
+                            onClick = {
+                                AppPreferences.addRecentSearch(context, recentQuery)
+                                viewModel.onQueryChange(recentQuery)
+                                focusManager.clearFocus()
+                            },
+                            shape = CircleShape,
+                            color = surfaceCardColor
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = recentQuery,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Hapus riwayat",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .clickable { AppPreferences.removeRecentSearch(context, recentQuery) }
+                                        .padding(2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         // Filter Chips (single active chip; day chips are inactive while a Genre filter is active)
         if (uiState.query.isBlank()) {
@@ -325,7 +452,12 @@ fun ExploreScreen(
                     items(uiState.items, key = { it.slug }) { anime ->
                         AnimePosterCard(
                             anime = anime,
-                            onClick = { onAnimeClick(anime.slug) },
+                            onClick = {
+                                if (uiState.query.isNotBlank()) {
+                                    AppPreferences.addRecentSearch(context, uiState.query)
+                                }
+                                onAnimeClick(anime.slug)
+                            },
                             width = null
                         )
                     }

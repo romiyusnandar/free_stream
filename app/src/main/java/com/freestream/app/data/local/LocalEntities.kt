@@ -1,6 +1,7 @@
 package com.freestream.app.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "favorite_anime")
@@ -81,6 +82,16 @@ data class DownloadedEpisodeEntity(
             0f
         }
 }
+
+@Entity(
+    tableName = "watched_episodes",
+    indices = [Index(value = ["animeSlug"])]
+)
+data class WatchedEpisodeEntity(
+    @PrimaryKey val episodeId: String,
+    val animeSlug: String,
+    val watchedAt: Long = System.currentTimeMillis()
+)
 
 private fun formatDuration(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)

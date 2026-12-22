@@ -6,6 +6,8 @@ import com.freestream.app.data.local.FavoriteAnimeEntity
 import com.freestream.app.data.local.FavoriteDao
 import com.freestream.app.data.local.WatchHistoryDao
 import com.freestream.app.data.local.WatchHistoryEntity
+import com.freestream.app.data.local.WatchedEpisodeDao
+import com.freestream.app.data.local.WatchedEpisodeEntity
 import com.freestream.app.data.remote.AnimeDetail
 import com.freestream.app.data.remote.AnimeDetailResponse
 import com.freestream.app.data.remote.AnimeListItem
@@ -26,7 +28,8 @@ class AnimeRepository(
     private val api: AniverseApiService,
     private val favoriteDao: FavoriteDao,
     private val watchHistoryDao: WatchHistoryDao,
-    val downloadDao: DownloadDao
+    val downloadDao: DownloadDao,
+    private val watchedEpisodeDao: WatchedEpisodeDao
 ) {
     // Application-lived scope for critical local persistence so Activity/PiP teardown
     // or ViewModel clearance can never cancel an in-flight watch history write.
@@ -125,6 +128,7 @@ class AnimeRepository(
         } else {
             durationMs
         }
+        val now = System.currentTimeMillis()
         watchHistoryDao.upsertHistory(
             WatchHistoryEntity(
                 animeSlug = animeSlug,
@@ -133,9 +137,16 @@ class AnimeRepository(
                 episodeId = episodeId,
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
-                watchedAt = System.currentTimeMillis(),
+                watchedAt = now,
                 positionMs = preservedPos,
                 durationMs = preservedDur
+            )
+        )
+        watchedEpisodeDao.markWatched(
+            WatchedEpisodeEntity(
+                episodeId = episodeId,
+                animeSlug = animeSlug,
+                watchedAt = now
             )
         )
     }
@@ -155,6 +166,7 @@ class AnimeRepository(
         durationMs: Long
     ) {
         persistenceScope.launch {
+            val now = System.currentTimeMillis()
             watchHistoryDao.upsertHistory(
                 WatchHistoryEntity(
                     animeSlug = animeSlug,
@@ -163,9 +175,16 @@ class AnimeRepository(
                     episodeId = episodeId,
                     episodeNumber = episodeNumber,
                     episodeTitle = episodeTitle,
-                    watchedAt = System.currentTimeMillis(),
+                    watchedAt = now,
                     positionMs = positionMs,
                     durationMs = durationMs
+                )
+            )
+            watchedEpisodeDao.markWatched(
+                WatchedEpisodeEntity(
+                    episodeId = episodeId,
+                    animeSlug = animeSlug,
+                    watchedAt = now
                 )
             )
         }
@@ -185,9 +204,29 @@ class AnimeRepository(
         )
     }
 
+    fun observeWatchedEpisodeIds(slug: String): Flow<List<String>> =
+        watchedEpisodeDao.observeWatchedEpisodeIds(slug)
+
+    suspend fun setEpisodeWatched(animeSlug: String, episodeId: String, watched: Boolean) =
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (watched) {
+                watchedEpisodeDao.markWatched(
+                    WatchedEpisodeEntity(
+                        episodeId = episodeId,
+                        animeSlug = animeSlug
+                    )
+                )
+            } else {
+                watchedEpisodeDao.unmarkWatched(episodeId)
+            }
+        }
+
     suspend fun removeHistoryItem(slug: String) = watchHistoryDao.deleteHistoryItem(slug)
 
-    suspend fun clearAllHistory() = watchHistoryDao.clearAllHistory()
+    suspend fun clearAllHistory() {
+        watchHistoryDao.clearAllHistory()
+        watchedEpisodeDao.clearAllWatched()
+    }
 
     // Local Downloads
     fun observeAllDownloads(): Flow<List<DownloadedEpisodeEntity>> = downloadDao.observeAllDownloads()

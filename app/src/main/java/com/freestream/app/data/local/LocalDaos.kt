@@ -55,6 +55,24 @@ interface WatchHistoryDao {
 }
 
 @Dao
+interface WatchedEpisodeDao {
+    @Query("SELECT episodeId FROM watched_episodes WHERE animeSlug = :slug")
+    fun observeWatchedEpisodeIds(slug: String): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun markWatched(watched: WatchedEpisodeEntity)
+
+    @Query("DELETE FROM watched_episodes WHERE episodeId = :episodeId")
+    suspend fun unmarkWatched(episodeId: String)
+
+    @Query("DELETE FROM watched_episodes WHERE animeSlug = :slug")
+    suspend fun clearWatchedForAnime(slug: String)
+
+    @Query("DELETE FROM watched_episodes")
+    suspend fun clearAllWatched()
+}
+
+@Dao
 interface DownloadDao {
     @Query("SELECT * FROM downloaded_episodes ORDER BY downloadedAt DESC")
     fun observeAllDownloads(): Flow<List<DownloadedEpisodeEntity>>

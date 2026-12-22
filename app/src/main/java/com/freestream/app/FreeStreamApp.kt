@@ -19,7 +19,8 @@ class FreeStreamApp : Application() {
             api = NetworkModule.apiService,
             favoriteDao = database.favoriteDao(),
             watchHistoryDao = database.watchHistoryDao(),
-            downloadDao = database.downloadDao()
+            downloadDao = database.downloadDao(),
+            watchedEpisodeDao = database.watchedEpisodeDao()
         )
     }
 }

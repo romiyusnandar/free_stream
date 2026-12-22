@@ -70,7 +70,8 @@ fun HomeScreen(
     onAnimeClick: (String) -> Unit,
     onResumeEpisodeClick: (animeSlug: String, episodeId: String) -> Unit,
     onExploreClick: () -> Unit,
-    onLibraryClick: () -> Unit
+    onLibraryClick: () -> Unit,
+    onScheduleClick: () -> Unit = onExploreClick
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
@@ -181,7 +182,7 @@ fun HomeScreen(
                                 title = "Tayang Hari Ini",
                                 subtitle = if (uiState.todayDay.isNotBlank()) "Jadwal ${uiState.todayDay}" else null,
                                 actionLabel = "Lihat Jadwal",
-                                onSeeAllClick = onExploreClick
+                                onSeeAllClick = onScheduleClick
                             )
                         }
                         val visibleToday = if (expandToday) uiState.todayAnime else uiState.todayAnime.take(initialMaxItems)

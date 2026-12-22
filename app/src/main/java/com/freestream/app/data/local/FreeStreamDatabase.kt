@@ -8,14 +8,20 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [FavoriteAnimeEntity::class, WatchHistoryEntity::class, DownloadedEpisodeEntity::class],
-    version = 4,
+    entities = [
+        FavoriteAnimeEntity::class,
+        WatchHistoryEntity::class,
+        DownloadedEpisodeEntity::class,
+        WatchedEpisodeEntity::class
+    ],
+    version = 5,
     exportSchema = false
 )
 abstract class FreeStreamDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
     abstract fun watchHistoryDao(): WatchHistoryDao
     abstract fun downloadDao(): DownloadDao
+    abstract fun watchedEpisodeDao(): WatchedEpisodeDao
 
     companion object {
         @Volatile
@@ -59,6 +65,30 @@ abstract class FreeStreamDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS watched_episodes (
+                        episodeId TEXT NOT NULL PRIMARY KEY,
+                        animeSlug TEXT NOT NULL,
+                        watchedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_watched_episodes_animeSlug ON watched_episodes(animeSlug)"
+                )
+                // Seed existing last-watched episodes from watch_history so users keep their progress
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO watched_episodes (episodeId, animeSlug, watchedAt)
+                    SELECT episodeId, animeSlug, watchedAt FROM watch_history
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): FreeStreamDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(
@@ -66,7 +96,7 @@ abstract class FreeStreamDatabase : RoomDatabase() {
                     FreeStreamDatabase::class.java,
                     "freestream_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

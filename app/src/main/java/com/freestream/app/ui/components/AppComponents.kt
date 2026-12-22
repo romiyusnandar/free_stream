@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -14,12 +15,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,15 +42,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -70,6 +78,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -536,100 +547,47 @@ fun IosGlassTabBar(
     val isDark = LocalIsDarkTheme.current
     val view = LocalView.current
     val colorScheme = MaterialTheme.colorScheme
-    val capsuleShape = CircleShape
+    val safeIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
 
-    // Clean matte floating capsule matching reference style, synced with Material You system palette
     val containerColor = if (isDark) {
         colorScheme.surfaceContainerHigh
     } else {
         colorScheme.surfaceContainerLowest
     }
 
-    val activePillColor = if (isDark) {
-        colorScheme.surfaceContainerHighest
-    } else {
-        colorScheme.secondaryContainer
-    }
-
-    val activeContentColor = colorScheme.primary
-    val inactiveContentColor = if (isDark) {
-        colorScheme.onSurface.copy(alpha = 0.88f)
-    } else {
-        colorScheme.onSurfaceVariant
-    }
-
-    val shadowColor = if (isDark) {
-        Color.Black.copy(alpha = 0.45f)
-    } else {
-        Color.Black.copy(alpha = 0.14f)
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .shadow(
-                    elevation = 12.dp,
-                    shape = capsuleShape,
-                    ambientColor = shadowColor,
-                    spotColor = shadowColor,
-                    clip = false
-                )
-                .clip(capsuleShape)
-                .background(containerColor)
-                .padding(5.dp)
+        Surface(
+            modifier = Modifier.widthIn(max = 440.dp),
+            shape = RoundedCornerShape(34.dp),
+            color = containerColor,
+            border = BorderStroke(
+                1.dp,
+                colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.22f)
+            ),
+            shadowElevation = 6.dp,
+            tonalElevation = 0.dp
         ) {
-            val safeIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-            val tabWidth = maxWidth / items.size.coerceAtLeast(1)
-            val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * safeIndex,
-                animationSpec = ExpressiveMotion.defaultSpatial(),
-                label = "navCapsulePillOffset"
-            )
-
-            // Sliding active pill capsule
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(tabWidth)
-                    .fillMaxHeight()
-                    .clip(capsuleShape)
-                    .background(activePillColor)
-            )
-
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .animateContentSize(ExpressiveMotion.defaultSpatial())
+                    .padding(6.dp)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEachIndexed { index, item ->
                     val isSelected = index == safeIndex
-                    val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) activeContentColor else inactiveContentColor,
-                        animationSpec = ExpressiveMotion.fastEffects(),
-                        label = "navCapsuleTabColor"
-                    )
-                    val itemScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.04f else 0.94f,
-                        animationSpec = ExpressiveMotion.fastSpatial(),
-                        label = "navCapsuleTabScale"
-                    )
-                    val interactionSource = remember { MutableInteractionSource() }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(capsuleShape)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null
-                            ) {
+                    NavToolbarItem(
+                        icon = item.icon,
+                        label = item.label,
+                        selected = isSelected,
+                        onClick = {
+                            if (!isSelected) {
                                 val hapticType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                                     HapticFeedbackConstants.CONTEXT_CLICK
                                 } else {
@@ -637,42 +595,112 @@ fun IosGlassTabBar(
                                 }
                                 view.performHapticFeedback(hapticType)
                                 onItemClick(index)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            modifier = Modifier.scale(itemScale),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = contentColor,
-                                modifier = Modifier.size(if (isSelected) 22.dp else 24.dp)
-                            )
-                            AnimatedVisibility(
-                                visible = isSelected,
-                                enter = fadeIn(ExpressiveMotion.fastEffects()) +
-                                    expandVertically(ExpressiveMotion.fastSpatial()),
-                                exit = fadeOut(ExpressiveMotion.fastEffects()) +
-                                    shrinkVertically(ExpressiveMotion.fastSpatial())
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = item.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = contentColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
                         }
-                    }
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavToolbarItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scaleState by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "navigation_press"
+    )
+    val iconScaleState by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = ExpressiveMotion.defaultSpatial(),
+        label = "navigation_icon_scale"
+    )
+    val radius by animateDpAsState(
+        targetValue = when {
+            pressed -> 16.dp
+            selected -> 28.dp
+            else -> 24.dp
+        },
+        animationSpec = ExpressiveMotion.fastSpatial(),
+        label = "navigation_shape"
+    )
+    val background by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        animationSpec = ExpressiveMotion.fastEffects(),
+        label = "navigation_color"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = ExpressiveMotion.fastEffects(),
+        label = "navigation_content_color"
+    )
+
+    Row(
+        modifier = modifier
+            .sizeIn(minWidth = 54.dp, minHeight = 52.dp)
+            .graphicsLayer {
+                scaleX = scaleState
+                scaleY = scaleState
+            }
+            .clip(RoundedCornerShape(radius))
+            .background(background)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .semantics { contentDescription = label }
+            .padding(horizontal = if (selected) 18.dp else 15.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        scaleX = iconScaleState
+                        scaleY = iconScaleState
+                    }
+            )
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(ExpressiveMotion.fastEffects()) +
+                    expandHorizontally(ExpressiveMotion.defaultSpatial()),
+                exit = fadeOut(ExpressiveMotion.fastEffects()) +
+                    shrinkHorizontally(ExpressiveMotion.fastSpatial())
+            ) {
+                Text(
+                    text = label,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .clearAndSetSemantics {},
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

@@ -1682,7 +1682,13 @@ private fun CinemaEpisodeRow(
     isPlaying: Boolean,
     isDownloaded: Boolean = false
 ) {
-    val thumbModel = episode.thumbnail.ifBlank { fallbackPoster }
+    var useFallback by remember(episode.thumbnail, fallbackPoster) {
+        mutableStateOf(episode.thumbnail.isBlank())
+    }
+    var imageFailed by remember(episode.thumbnail, fallbackPoster) {
+        mutableStateOf(false)
+    }
+    val thumbModel = if (useFallback) fallbackPoster else episode.thumbnail
 
     Row(
         modifier = Modifier
@@ -1702,11 +1708,18 @@ private fun CinemaEpisodeRow(
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            if (thumbModel.isNotBlank()) {
+            if (!imageFailed && thumbModel.isNotBlank()) {
                 AsyncImage(
                     model = thumbModel,
                     contentDescription = episode.title,
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (!useFallback && fallbackPoster.isNotBlank() && fallbackPoster != episode.thumbnail) {
+                            useFallback = true
+                        } else {
+                            imageFailed = true
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
